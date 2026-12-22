@@ -7,6 +7,8 @@ All notable changes to zynamfx are recorded here. Dates are ISO (yyyy-mm-dd).
 - Updated to the latest upstream TONE3000 plugin engine, bringing shared head and tail routing lanes with branch and merge points, a new merge mixer, window-fit sizing, improved accessibility and screen-reader support, audio search by clip, preset backup and import, and folder artwork for local files.
 - New Neural Amp Modeler A2 engine with faster model loading and lower latency.
 - Kept zynamfx features: ZYMediaProductions identity, hosted AU/VST3 effects and MIDI instruments, `.zynamfx` presets, personal API key settings, local NAM/WAV sibling files, MIDI clock transport following, and per-slot pan controls.
+- Block detail fits the default window without clipping, the BLOCK back link is more compact, and `.t3kpreset` preset files are listed and loaded alongside `.zynamfx`.
+- Hosted effects: clicking an occupied effect slot again closes its plugin editor window.
 
 ## [2.3.1] - 2026-12-13
 

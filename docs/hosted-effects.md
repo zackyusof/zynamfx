@@ -19,8 +19,9 @@ VST2 plug-ins, AUv3 extensions, and MIDI effects are outside this test build.
    built from a directory listing of `/Library/Audio/Plug-Ins/Components` and
    `/Library/Audio/Plug-Ins/VST3` — browsing **and searching** only filter the
    already-listed entries; neither scans or instantiates, so both are instant.
-3. **Click the effect tile** to open the plugin's own editor window. Once you have
-   opened it once, the slot shows a small **picture of the plugin's interface**
+3. **Click the effect tile** to open the plugin's own editor window; click it
+   again to close that window. Once you have opened it once, the slot shows a small
+   **picture of the plugin's interface**
    (captured from its window) so you can see what is loaded at a glance — until
    then it shows a coloured **vendor badge** with the plugin name. The tile can be
    powered off, removed, dragged to another position, duplicated, and saved in
