@@ -20,6 +20,8 @@
 #include "PresetStore.h"
 #include "Toast.h"
 #include "T3kConfig.h"
+#include "ToneAudition.h"
+#include "ToneIdentity.h"
 #include "ToneLoadFlow.h"
 #include "ToneSession.h"
 #include "TempoStore.h"
@@ -34,11 +36,21 @@ namespace t3k::ui {
 // What the window around the root provides (NativeEditor in the plugin, the
 // testbed window in the testbed).
 class Shell {
-public:
+ public:
   virtual ~Shell() = default;
   // Chrome strips (banner, hint bar) grow the window instead of squishing the
   // core UI; `persistent` is the part remembered for the next session.
   virtual void setExtraContentHeight(int total, int persistent) = 0;
+};
+
+// The root-owned chooser panes (zygig parity): the plug-in browser lives in
+// the root, not the tile, so it outlives the chain refresh that loads a pick.
+class PluginPaneHost {
+ public:
+  virtual ~PluginPaneHost() = default;
+  virtual void openPluginPane(const std::string& blockId) = 0;
+  virtual void closePluginPaneFor(const std::string& blockId) = 0;
+  virtual bool pluginPaneOpenFor(const std::string& blockId) const = 0;
 };
 
 class Services {
@@ -63,8 +75,10 @@ public:
         autoAlign(b, toast, AutoMeasure::Kind::align),
         localFiles(chain, toast),
         modelLoads(chain, t),
+        identity(chain, t),
         connection(t),
-        loadFlow(chain, connection, t),
+        audition(chain, t, toast),
+        loadFlow(chain, connection, t, audition, browser),
         updates(t, prefs, b.pluginVersion(), updateNotice) {}
 
   Backend& backend;
@@ -87,11 +101,16 @@ public:
   BrowserState browser;
   LocalFiles localFiles;
   ModelLoads modelLoads;
+  ToneIdentity identity;
   ConnectionGate connection;
+  ToneAudition audition;
   ToneLoadFlow loadFlow;
   UpdateCheck updates;
   Zoom zoom;
   Pointer pointer;
+  // The root registers itself here (see PluginRoot); tiles reach the chooser
+  // through this pointer and never own the pane.
+  PluginPaneHost* pluginPane = nullptr;
 };
 
 }  // namespace t3k::ui

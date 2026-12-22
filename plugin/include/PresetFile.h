@@ -1,4 +1,4 @@
-// The .t3kpreset on-disk format and the filename rules, shared by
+// The .zynamfx on-disk format and the filename rules, shared by
 // PresetManager (the plugin's store) and tools/preset_tool.cpp (the
 // maintainer tool that regenerates the shipped factory presets). Depends on
 // juce_core + juce_data_structures only, so the tool needs neither the
@@ -13,7 +13,7 @@
 // preset folder reads a few hundred bytes per file instead of deserializing
 // the megabytes of model bytes each body embeds. The body is the complete
 // preset (it repeats id and name), so a reader that only knows the body
-// still has everything, and load() is unchanged apart from skipping the
+// still has everything, and load() only has to skip the
 // header. Legacy files fall back to a full parse for their header fields;
 // PresetManager rewrites them as v2 on their next save/rename.
 #pragma once
@@ -23,7 +23,7 @@
 
 namespace t3k::presetfile {
 
-constexpr const char* kExtension = ".t3kpreset";
+constexpr const char* kExtension = ".zynamfx";
 constexpr const char* kTag = "T3KPreset";
 constexpr const char* kHeaderTag = "T3KPresetHeader";
 
@@ -50,14 +50,14 @@ bool write(const juce::File& file, const juce::ValueTree& preset);
     (`/ \ : * ? " < > |`, controls) become "-" (runs collapsed), leading and
     trailing dots/spaces go (Windows strips them itself, which would desync
     us), a leading "." or "~" goes (hidden / lock-file conventions), Windows'
-    reserved device names (CON, NUL, COM1…) get a "_" prefix, and the result
+    reserved device names (CON, NUL, COM1...) get a "_" prefix, and the result
     is capped at kMaxStemBytes of UTF-8 on a code-point boundary (filesystems
     limit names in bytes). Never empty: "Preset" as the floor. Lossy by
     design; the true name lives inside the file. */
 juce::String sanitizeStem(const juce::String& name);
 constexpr int kMaxStemBytes = 100;
 
-/** `dir/<stem>.t3kpreset`, or with " 2", " 3", … appended until the name is
+/** `dir/<stem>.zynamfx`, or with " 2", " 3", … appended until the name is
     free. `self` (a file being renamed/rewritten) never counts as taken, so a
     case-only rename resolves to itself. Existence is asked of the
     filesystem, so case-(in)sensitivity follows the volume. */

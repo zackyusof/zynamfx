@@ -1,7 +1,19 @@
 // The plugin's editor: owns the backend, the services and the PluginRoot,
-// and manages a freely resizable window around the fixed 1024 x 720(+chrome)
-// design box. Independent horizontal and vertical scaling fills the editor;
-// independent window bounds persist in processor state.
+// and manages the window box: the 1024 x 578(+chrome) design box times a
+// user scale between 1x and kMaxScale, plus any height the user (or the
+// screen) adds beyond that, both persisted on the processor; grown by the
+// chrome strips' height on request.
+//
+// The root is laid out in design space and scaled with one AffineTransform
+// (core/WindowFit.h): the width picks the scale, a taller box stretches the
+// content column, and the root sits top-anchored and horizontally centred in
+// whatever box the host actually gives us, so a refused resize letterboxes
+// instead of squishing.
+//
+// Two window regimes. A hosted editor (every desktop format, the iOS AUv3)
+// is resizable within the design's range and asks the host for its size;
+// the iPad app's window is the screen (kiosk_): one fixed box, no corner
+// drags, no host to ask and no persisted size, the root fitted into it.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -10,6 +22,7 @@
 #include "backend/ProcessorBackend.h"
 #include "core/Design.h"
 #include "core/Fonts.h"
+#include "core/WindowFit.h"
 #include "services/HttpClient.h"
 #include "services/Services.h"
 #include "services/Tone3000Session.h"
@@ -25,7 +38,7 @@
 
 namespace t3k::ui {
 
-class NativeEditor : public juce::AudioProcessorEditor, public Shell {
+class NativeEditor : public juce::AudioProcessorEditor, public Shell, private juce::Timer {
 public:
   explicit NativeEditor(TONE3000Processor& owner);
   ~NativeEditor() override;
@@ -50,15 +63,17 @@ public:
 
 private:
   static constexpr int kMaxExtraHeight = 160;  // banner (~44) + hint bar (36) + headroom
-  int designHeight() const { return design::kHeight + extraContentHeight_; }
-  double currentScale() const {
-    return juce::jmin(getWidth() / static_cast<double>(design::kWidth),
-                      getHeight() / static_cast<double>(designHeight()));
-  }
-  double maxStartScale() const;
-  void applyScaledSize(double scale);
-  void updateResizeConstraints();
+  // How long a taller design box keeps the current scale while the host
+  // resize is pending, before shrinking to fit.
+  static constexpr int kShrinkGraceMs = 450;
+
+  // The design box at the current chrome: the least the window shows whole.
+  int minDesignHeight() const { return design::kHeight + extraContentHeight_; }
+  double currentScale() const { return getWidth() / static_cast<double>(design::kWidth); }
+  design::Fit startFit() const;
+  void applyScaledSize(double scale, int stretch);
   void fitRoot();
+  void timerCallback() override { fitRoot(); }
 
   // The per-machine preferences file. Every plugin instance in the process
   // reads and writes the same file, and PropertiesFile saves its whole
@@ -98,6 +113,8 @@ private:
   bool loggedFirstPaint_ = false;
 
   TONE3000Processor& processor_;
+  // The window is the iPad's screen (the iOS Standalone); see the top of this file.
+  const bool kiosk_;
   // Keep the UI's rasterised resources alive for as long as any editor
   // exists, and no longer: on Windows they are Direct2D/DirectWrite-backed
   // and must be gone before the host unloads the module (see KnobFaceCache
@@ -111,9 +128,14 @@ private:
   // Declared before the root: PluginRoot reports its chrome height from its
   // constructor, which lands in setExtraContentHeight.
   int extraContentHeight_ = 0;
+  // The resize policy (desktop only; installed over JUCE's default
+  // constrainer, which can't express a minimum height that follows the
+  // width). Its limits track the chrome and the current width.
+  design::FitConstrainer bounds_;
   // Guards resized() against persisting a size we didn't choose (see
   // parentHierarchyChanged).
   bool restoringSize_ = false;
+  juce::int64 shrinkAllowedAtMs_ = 0;
   ProcessorBackend backend_;
   // Owned here rather than in Services: the session persists its tokens in
   // the prefs, and Services needs the session.

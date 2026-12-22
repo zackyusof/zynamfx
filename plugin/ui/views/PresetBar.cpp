@@ -1,8 +1,10 @@
 #include "PresetBar.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "core/Fonts.h"
+#include "core/DelayedCall.h"
 #include "core/Help.h"
 #include "core/Icons.h"
 #include "core/Paint.h"
@@ -24,6 +26,9 @@ constexpr int kRowHeight = 32;
 constexpr int kSectionHeaderHeight = 32;  // 14px bold + 8px padding top/bottom
 constexpr int kListMaxHeight = 362;
 constexpr int kListPadTop = 10, kListPadBottom = 12;
+const juce::Colour kRowHighlight = juce::Colours::white.withAlpha(0.10f);  // the model list's row fill
+constexpr float kRowRadius = 6;
+constexpr int kScrollFade = 16;  // rows slide under the list's edges (paint::scrollFades)
 
 // Borderless white icon button with `pad` around an `icon`-px glyph
 // (PresetBar.tsx iconButtonStyle: radius 4).
@@ -49,6 +54,18 @@ private:
   int glyph_;
   juce::Colour colour_ = theme::kWhite;
   bool filled_ = false;
+};
+
+// The reorder grip: a drag sorts the row (Row's mouse handlers); the keys
+// go to the panel first, for the keyboard move (BrowsePanel::gripKey).
+class GripButton : public GlyphButton {
+public:
+  using GlyphButton::GlyphButton;
+  std::function<bool(const juce::KeyPress&)> onKey;
+  bool keyPressed(const juce::KeyPress& key) override {
+    if (onKey && onKey(key)) return true;  // may have destroyed this button (a drop rebuilds the rows)
+    return GlyphButton::keyPressed(key);
+  }
 };
 
 // Section header / empty-state text.
@@ -98,6 +115,7 @@ public:
   void set(const juce::String& text, bool active) {
     text_ = text;
     active_ = active;
+    setTitle(active ? "Presets: " + text : juce::String("Presets"));
     repaint();
   }
   void paintButton(juce::Graphics& g, bool, bool) override {
@@ -120,10 +138,13 @@ public:
   static constexpr int kButtonHeight = 35;
 
   explicit SavePanel(PresetBar& owner) : owner_(owner) {
+    setTitle("Save preset");
     setSize(kWidth, kBorder * 2 + kPad + kTitleHeight + 12 + kInputHeight + 12 + kButtonHeight + kPad);
     name_.setPlaceholder("Name");
+    name_.setAccessibleLabel("Preset name");
     name_.onChange = [this](const juce::String&) { repaint(); };
     name_.onEnter = [this] { save(); };
+    name_.onEscape = [this] { dismiss(); };
     addAndMakeVisible(name_);
     saveButton_.onClick = [this] { save(); };
     saveButton_.setMouseCursor(juce::MouseCursor::PointingHandCursor);
@@ -188,10 +209,28 @@ public:
   static constexpr int kSearchHeight = 33;  // 13px text + 8px padding + 1px border
 
   explicit BrowsePanel(PresetBar& owner) : owner_(owner) {
-    search_.setPlaceholder("Search presets");
-    search_.setPadding(8, 32, 12);
+    setTitle("Search and load presets");
+    search_.setPlaceholder("Search");
+    search_.setAccessibleLabel("Search presets");
+    search_.onEscape = [this] { dismiss(); };
+    search_.setPadding(8, 32, 32);  // text clears the magnifier and the ×
     search_.setLeadingIcon(Icon::Search, 14, 12, kMutedText);
-    search_.onChange = [this](const juce::String&) { rebuild(); };
+    search_.setClearButton(16, 11);
+    search_.onKey = [this](const juce::KeyPress& key) {
+      if (key != juce::KeyPress::downKey && key != juce::KeyPress::upKey) return false;
+      moveHighlight(key == juce::KeyPress::downKey ? +1 : -1);
+      return true;
+    };
+    search_.onEnter = [this] { loadHighlighted(); };
+    search_.onChange = [this](const juce::String&) {
+      highlightId_.clear();  // a new query: back to its first match
+      rebuild();
+      searchAnnouncement_.start(350, [this] {
+        if (!isOpen()) return;
+        help::announce(rows_.empty() ? juce::String("No matching presets")
+                                    : juce::String(static_cast<int>(rows_.size())) + " presets found");
+      });
+    };
     addAndMakeVisible(search_);
 
     pcToggle_.onClick = [this] {
@@ -210,12 +249,16 @@ public:
 
   void show() {
     search_.setText({});
+    highlightId_.clear();
     renamingId_.clear();
     reordering_ = false;
     ordered_.reset();
     rebuild();
+    // The field takes focus only when the keyboard opened the panel: a click
+    // leaves it unfocused, so the host keeps its keys.
+    const bool byKeyboard = owner_.hasKeyboardFocus(true);
     open(owner_, Align::left, kPanelGap, kPanelInset);
-    search_.focus();
+    if (byKeyboard) search_.focus();
   }
 
   // Store refresh: drop the optimistic order unless a drag is in flight.
@@ -228,6 +271,12 @@ public:
     const auto box = getLocalBounds().toFloat();
     paint::fill(g, box, theme::kPanelCorner, theme::kPanelBg);
     paint::border(g, box, theme::kPanelCorner, theme::kBorder);
+  }
+
+  void paintOverChildren(juce::Graphics& g) override {
+    const int viewY = viewport_.getViewPositionY();
+    paint::scrollFades(g, viewport_.getBounds().toFloat(), kScrollFade, viewY > 0,
+                       viewY + viewport_.getViewHeight() < content_.getHeight(), theme::kPanelBg);
   }
 
   void resized() override {
@@ -257,14 +306,40 @@ private:
   void rebuild();
   void layoutRows();
 
+  // The search field's highlight: the row Enter loads from there (the first
+  // match of a query, else the active preset). Up / Down in the field move
+  // it, stopping at the ends, kept in view and spoken.
+  Row* highlighted() const;
+  void moveHighlight(int delta);
+  void loadHighlighted();
+
   // Drag-reorder within a section (grip in reorder mode).
   std::vector<Row*> sectionOf(const Row& row) const;
   void beginDrag(Row& row);
   void dragTo(Row& row, int dy);
   void endDrag(Row& row);
 
+  // Keyboard move on a focused grip, as the chain's tiles do it
+  // (ChainView::tileKey): Space or Enter picks the row up, the arrows move
+  // it one slot, Space or Enter drops it through the same path as a drag
+  // (endDrag), Escape cancels. Returns whether the key was used.
+  bool gripKey(Row& row, const juce::KeyPress& key);
+  void cancelKeyMove();
+
+  // Which control of which row had focus, so a rebuild (rename, delete, a
+  // move landing) can put it back on the new rows.
+  struct FocusMemory {
+    juce::String id;
+    int index = -1;  // in rows_
+    int part = 0;    // Row::Part
+  };
+  std::optional<FocusMemory> rememberFocus() const;
+  void restoreFocus(const FocusMemory& memory);
+
   PresetBar& owner_;
+  juce::String highlightId_;
   TextField search_;
+  DelayedCall searchAnnouncement_;
   GlyphButton pcToggle_{Icon::MidiPort, 15, 7, help::Key::presetPcToggle};
   GlyphButton reorderToggle_{Icon::ArrowUpDown, 15, 7, help::Key::presetReorder};
   DragScroller viewport_{DragScroller::Axis::vertical, DragScroller::Keys::none};  // the arrows walk the rows
@@ -272,10 +347,14 @@ private:
   std::vector<std::unique_ptr<juce::Component>> items_;  // headers, rows, empty text
   std::vector<Row*> rows_;
   juce::String renamingId_;
+  // The rename began from a focused pencil, which gets the focus back when
+  // it ends; one begun with a click leaves nothing focused.
+  bool renameFromKeyboard_ = false;
   bool reordering_ = false;
   std::optional<std::vector<PresetInfo>> ordered_;
   bool dragging_ = false;
   int dragStartY_ = 0, dragSectionTop_ = 0, dragTarget_ = 0;
+  juce::String keyMoveId_;  // the row a keyboard move holds, if any
 };
 
 class PresetBar::BrowsePanel::Row : public juce::Component {
@@ -290,6 +369,7 @@ public:
 
     if (renaming_) {
       rename_ = std::make_unique<TextField>();
+      rename_->setAccessibleLabel("Preset name");
       rename_->setPadding(4, 8, 8);
       rename_->setCornerRadius(6);
       rename_->setText(preset_.name);
@@ -304,20 +384,30 @@ public:
     }
 
     if (sortable_) {
-      grip_ = std::make_unique<GlyphButton>(Icon::GripVertical, 14, 3, help::Key::presetDrag);
+      grip_ = std::make_unique<GripButton>(Icon::GripVertical, 14, 3, help::Key::presetDrag);
+      grip_->setTitle("Move " + preset_.name);
+      grip_->setDescription("Space to move.");
+      grip_->onKey = [this](const juce::KeyPress& key) { return panel_.gripKey(*this, key); };
       grip_->setMouseCursor(juce::MouseCursor::DraggingHandCursor);
       grip_->setViewportIgnoreDragFlag(true);  // a drag on the grip sorts the row; the list does not pan
       grip_->addMouseListener(this, false);
       addAndMakeVisible(*grip_);
     } else if (!preset_.factory && !renaming_) {
       pencil_ = std::make_unique<GlyphButton>(Icon::Pencil, 13, 3, help::Key::presetRename);
+      pencil_->setTitle("Rename " + preset_.name);
       pencil_->onClick = [this] {
+        panel_.renameFromKeyboard_ = pencil_->hasKeyboardFocus(false);
         panel_.renamingId_ = preset_.id;
         panel_.rebuild();
       };
       addAndMakeVisible(*pencil_);
       trash_ = std::make_unique<GlyphButton>(Icon::Trash2, 13, 3, help::Key::presetDelete);
-      trash_->onClick = [this] { panel_.owner_.services_.presets.remove(preset_.id); };
+      trash_->setTitle("Delete " + preset_.name);
+      trash_->onClick = [this] {
+        // The store refresh rebuilds the rows, this one included: copy first.
+        const juce::String id = preset_.id, name = preset_.name;
+        if (panel_.owner_.services_.presets.remove(id)) help::announce("Deleted " + name);
+      };
       addAndMakeVisible(*trash_);
     }
     setSize(0, kRowHeight);
@@ -325,23 +415,51 @@ public:
 
   const PresetInfo& preset() const { return preset_; }
   int sectionIndex() const { return sectionIndex_; }
+  void setHighlighted(bool highlighted) {
+    if (highlighted_ == highlighted) return;
+    highlighted_ = highlighted;
+    repaint();
+  }
+
+  // The row's controls, for putting focus back after a rebuild.
+  enum Part { none = 0, name, rename, grip, pencil, trash };
+  int focusedPart() const {
+    if (rename_ && rename_->hasKeyboardFocus(true)) return rename;
+    if (grip_ && grip_->hasKeyboardFocus(true)) return grip;
+    if (pencil_ && pencil_->hasKeyboardFocus(true)) return pencil;
+    if (trash_ && trash_->hasKeyboardFocus(true)) return trash;
+    if (name_.hasKeyboardFocus(true)) return name;
+    return none;
+  }
+  // Focus `part`, or the nearest this row has: a rename that ended goes
+  // back to its pencil; anything else missing, the preset's name.
+  void focusPart(int part) {
+    if (part == rename && rename_) {
+      rename_->focus();
+      return;
+    }
+    juce::Component* target = nullptr;
+    if (part == grip) target = grip_.get();
+    if (part == pencil || part == rename) target = pencil_.get();
+    if (part == trash) target = trash_.get();
+    if (target == nullptr) target = &name_;
+    if (target->isShowing()) target->grabKeyboardFocus();
+  }
   void focusRename() {
     if (rename_) rename_->focus();
   }
   void setDragging(bool dragging) { setAlpha(dragging ? 0.75f : 1.0f); }
 
   void paint(juce::Graphics& g) override {
+    if (highlighted_) paint::fill(g, getLocalBounds().toFloat(), kRowRadius, kRowHighlight);
     // padding 0 4, gap 8: check slot (16) · name · [PC] · actions.
     auto area = getLocalBounds().reduced(4, 0);
     const auto check = area.removeFromLeft(16);
     if (active_)
       Icons::draw(g, Icon::Check, juce::Rectangle<float>(14, 14).withCentre(check.toFloat().getCentre()),
                   theme::kWhite);
-    if (pc_) {
-      const auto font = Fonts::mono(11);
-      const auto label = "PC " + juce::String(*pc_);
-      paint::text(g, label, pcArea_, font, kMutedText);
-    }
+    if (pc_)
+      paint::text(g, "PC " + juce::String(*pc_), pcArea_, Fonts::mono(kPcLabelPx), kMutedText);
   }
 
   void resized() override {
@@ -356,9 +474,7 @@ public:
     if (trash_) takeRight(*trash_);
     if (pencil_) takeRight(*pencil_);
     if (pc_) {
-      const auto font = Fonts::mono(11);
-      const int w = juce::roundToInt(Fonts::width(font, "PC " + juce::String(*pc_)));
-      pcArea_ = area.removeFromRight(w);
+      pcArea_ = area.removeFromRight(pcLabelWidth(*pc_));
       area.removeFromRight(8);
     }
     if (rename_) rename_->setBounds(area.withSizeKeepingCentre(area.getWidth(), 25));
@@ -380,7 +496,10 @@ public:
 private:
   class NameButton : public Clickable {
   public:
-    NameButton(const juce::String& text, bool active) : Clickable(text), text_(text), active_(active) {}
+    NameButton(const juce::String& text, bool active) : Clickable(text), text_(text), active_(active) {
+      setToggleable(true);
+      setToggleState(active, juce::dontSendNotification);
+    }
     void paintButton(juce::Graphics& g, bool, bool) override {
       paint::text(g, text_, getLocalBounds(), Fonts::sans(14), active_ ? theme::kWhite : kMutedText);
     }
@@ -395,25 +514,40 @@ private:
     const auto value = rename_->text().trim();
     auto& panel = panel_;
     panel.renamingId_.clear();
-    if (value.isNotEmpty() && value != preset_.name)
-      panel.owner_.services_.presets.rename(preset_.id, value);  // rebuilds via store listener
-    else
+    if (value.isNotEmpty() && value != preset_.name) {
+      const juce::String id = preset_.id;
+      if (panel.owner_.services_.presets.rename(id, value))  // rebuilds via store listener
+        help::announce("Renamed to " + value);
+    } else {
       panel.rebuild();
+    }
   }
 
   BrowsePanel& panel_;
   PresetInfo preset_;
   int sectionIndex_;
   bool active_, sortable_;
+  bool highlighted_ = false;
   std::optional<int> pc_;
   bool renaming_;
   NameButton name_{preset_.name, active_};
   std::unique_ptr<TextField> rename_;
-  std::unique_ptr<GlyphButton> grip_, pencil_, trash_;
+  std::unique_ptr<GripButton> grip_;
+  std::unique_ptr<GlyphButton> pencil_, trash_;
   juce::Rectangle<int> pcArea_;
 };
 
 void PresetBar::BrowsePanel::rebuild() {
+  // A focused row control is destroyed below: note it to put focus back.
+  const auto focus = rememberFocus();
+  // A rename begun with a click ends with nothing focused: JUCE hands the
+  // destroyed field's focus up to the panel, which drops it below.
+  const bool dropFocus = !focus && content_.hasKeyboardFocus(true);
+  // A keyboard move does not survive its rows (a drop has already ended it).
+  if (keyMoveId_.isNotEmpty()) {
+    keyMoveId_.clear();
+    dragging_ = false;
+  }
   // Keep the search field's text; everything below it is regenerated.
   items_.clear();
   rows_.clear();
@@ -466,6 +600,11 @@ void PresetBar::BrowsePanel::rebuild() {
         presets.empty() ? "No presets yet. Save one to get started." : "No matches.", Fonts::sans(13),
         kMutedText, juce::BorderSize<int>(12, 4, 12, 4)));
 
+  // The highlight stays on its row while that still matches.
+  if (highlighted() == nullptr)
+    highlightId_ = query.isEmpty() ? activeId : rows_.empty() ? juce::String() : rows_.front()->preset().id;
+  for (auto* row : rows_) row->setHighlighted(row->preset().id == highlightId_);
+
   for (auto& item : items_) content_.addAndMakeVisible(*item);
   layoutRows();
 
@@ -473,8 +612,57 @@ void PresetBar::BrowsePanel::rebuild() {
   setSize(kWidth, kBorder * 2 + kPad + kSearchHeight + listHeight);
   resized();
   reposition();
+  if (dropFocus) giveAwayKeyboardFocus();
   for (auto* row : rows_)
     if (row->preset().id == renamingId_) row->focusRename();
+  if (focus && !content_.hasKeyboardFocus(true)) restoreFocus(*focus);
+}
+
+PresetBar::BrowsePanel::Row* PresetBar::BrowsePanel::highlighted() const {
+  if (highlightId_.isEmpty()) return nullptr;
+  for (auto* row : rows_)
+    if (row->preset().id == highlightId_) return row;
+  return nullptr;
+}
+
+void PresetBar::BrowsePanel::loadHighlighted() {
+  if (auto* row = highlighted()) owner_.loadAndClose(row->preset().id);
+}
+
+void PresetBar::BrowsePanel::moveHighlight(int delta) {
+  if (rows_.empty()) return;
+  int index = delta > 0 ? -1 : static_cast<int>(rows_.size());
+  for (size_t i = 0; i < rows_.size(); ++i)
+    if (rows_[i]->preset().id == highlightId_) index = static_cast<int>(i);
+  auto* target = rows_[static_cast<size_t>(juce::jlimit(0, static_cast<int>(rows_.size()) - 1, index + delta))];
+  highlightId_ = target->preset().id;
+  for (auto* row : rows_) row->setHighlighted(row == target);
+  viewport_.reveal(*target, kScrollFade);
+  help::announce(target->preset().name);
+}
+
+std::optional<PresetBar::BrowsePanel::FocusMemory> PresetBar::BrowsePanel::rememberFocus() const {
+  for (size_t i = 0; i < rows_.size(); ++i)
+    if (const int part = rows_[i]->focusedPart(); part != Row::none && (part != Row::rename || renameFromKeyboard_))
+      return FocusMemory{rows_[i]->preset().id, static_cast<int>(i), part};
+  return std::nullopt;
+}
+
+void PresetBar::BrowsePanel::restoreFocus(const FocusMemory& memory) {
+  if (!isShowing()) return;
+  for (auto* row : rows_)
+    if (row->preset().id == memory.id) {
+      row->focusPart(memory.part);
+      return;
+    }
+  // The row went (deleted): the one now in its place, else the one before,
+  // on its name; with none left, the search field.
+  if (rows_.empty()) {
+    search_.focus();
+    return;
+  }
+  const auto index = static_cast<size_t>(juce::jlimit(0, static_cast<int>(rows_.size()) - 1, memory.index));
+  rows_[index]->focusPart(Row::name);
 }
 
 void PresetBar::BrowsePanel::layoutRows() {
@@ -501,6 +689,7 @@ std::vector<PresetBar::BrowsePanel::Row*> PresetBar::BrowsePanel::sectionOf(cons
 }
 
 void PresetBar::BrowsePanel::beginDrag(Row& row) {
+  if (keyMoveId_.isNotEmpty() && keyMoveId_ != row.preset().id) cancelKeyMove();
   dragging_ = true;
   row.setDragging(true);
   row.toFront(false);
@@ -558,6 +747,54 @@ void PresetBar::BrowsePanel::endDrag(Row& row) {
   owner_.services_.presets.move(id, to - from);
 }
 
+// Keyboard sorting, as ChainView::tileKey: Space on a focused grip picks
+// the row up (Enter too), the arrows move it one slot within its section,
+// Space/Enter drops, Escape cancels. The drop is the drag's own endDrag.
+bool PresetBar::BrowsePanel::gripKey(Row& row, const juce::KeyPress& key) {
+  const bool pick = key == juce::KeyPress::spaceKey || key == juce::KeyPress::returnKey;
+  const bool moving = keyMoveId_.isNotEmpty();
+  if (moving && key == juce::KeyPress::escapeKey) {
+    cancelKeyMove();
+    help::announce("Move cancelled");
+    return true;
+  }
+  if (!moving) {
+    if (!pick || dragging_) return false;
+    beginDrag(row);
+    keyMoveId_ = row.preset().id;
+    help::announce("Moving " + row.preset().name + ". Use arrow keys to move, Space to drop, Escape to cancel.");
+    return true;
+  }
+  if (row.preset().id != keyMoveId_) return false;
+  if (pick) {
+    keyMoveId_.clear();
+    endDrag(row);  // rebuilds the rows: `row` is gone, focus lands on its grip again
+    help::announce("Move complete");
+    return true;
+  }
+  int step = 0;
+  if (key == juce::KeyPress::upKey || key == juce::KeyPress::leftKey) step = -1;
+  else if (key == juce::KeyPress::downKey || key == juce::KeyPress::rightKey) step = 1;
+  else return false;
+  const int last = static_cast<int>(sectionOf(row).size()) - 1;
+  const int target = juce::jlimit(0, last, dragTarget_ + step);
+  // The drag's own slide: the row sits in the target slot, its neighbours
+  // make room, and the moved row stays in view.
+  dragTo(row, (target - row.sectionIndex()) * kRowHeight);
+  viewport_.reveal(row, 0);
+  help::announce(row.preset().name + ", position " + juce::String(dragTarget_ + 1));
+  return true;
+}
+
+void PresetBar::BrowsePanel::cancelKeyMove() {
+  const auto id = keyMoveId_;
+  keyMoveId_.clear();
+  dragging_ = false;
+  for (auto* r : rows_)
+    if (r->preset().id == id) r->setDragging(false);
+  layoutRows();  // every row back in its slot
+}
+
 // Bar
 PresetBar::PresetBar(Services& services)
     : services_(services),
@@ -566,6 +803,7 @@ PresetBar::PresetBar(Services& services)
       name_(std::make_unique<NameButton>()),
       savePanel_(std::make_unique<SavePanel>(*this)),
       browsePanel_(std::make_unique<BrowsePanel>(*this)) {
+  a11y::makeGroup(*this, "Presets");
   prev_->onClick = [this] { step(-1); };
   next_->onClick = [this] { step(1); };
   name_->onClick = [this] { openBrowsePanel(); };
@@ -635,9 +873,20 @@ void PresetBar::step(int direction) {
 }
 
 void PresetBar::loadAndClose(const juce::String& id) {
+  // The id can belong to a row destroyed when the panel rebuilds.
+  const juce::String presetId = id;
+  juce::String presetName = id;
+  for (const auto& preset : presets())
+    if (preset.id == presetId) presetName = preset.name;
   closePanels();
   if (beforeLoad) beforeLoad();
-  services_.presets.load(id);
+  const bool loaded = services_.presets.load(presetId);
+  help::announce((loaded ? "Preset selected: " : "Could not load preset: ") + presetName);
+}
+
+int PresetBar::pcLabelWidth(int pc) {
+  // Rounded up: a box narrower than the text draws as "PC...".
+  return static_cast<int>(std::ceil(Fonts::width(Fonts::mono(kPcLabelPx), "PC " + juce::String(pc))));
 }
 
 void PresetBar::openSavePanel() {

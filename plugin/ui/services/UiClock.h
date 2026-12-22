@@ -1,4 +1,4 @@
-// One 30 Hz heartbeat for everything the UI polls from the backend: meter
+// One 60 Hz heartbeat for everything the UI polls from the backend: meter
 // levels, the EQ spectrum, the tuner reading, the chain revision, raw input
 // levels. One tick puts every poll, and every repaint it causes, in the same
 // frame; separate timers would spread them over staggered frames and wake
@@ -18,7 +18,7 @@ namespace t3k::ui {
 
 class UiClock : private juce::Timer {
 public:
-  static constexpr int kHz = 30;
+  static constexpr int kHz = 60;
   static constexpr int kPeriodMs = 1000 / kHz;
   // Re-check cadence while hidden: the first tick after the window is back
   // lands within this.

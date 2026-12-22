@@ -2,6 +2,24 @@
 
 All notable changes to zynamfx are recorded here. Dates are ISO (yyyy-mm-dd).
 
+## [2.3.2] - 2026-12-22
+
+- Updated to the latest upstream TONE3000 plugin engine, bringing shared head and tail routing lanes with branch and merge points, a new merge mixer, window-fit sizing, improved accessibility and screen-reader support, audio search by clip, preset backup and import, and folder artwork for local files.
+- New Neural Amp Modeler A2 engine with faster model loading and lower latency.
+- Kept zynamfx features: ZYMediaProductions identity, hosted AU/VST3 effects and MIDI instruments, `.zynamfx` presets, personal API key settings, local NAM/WAV sibling files, MIDI clock transport following, and per-slot pan controls.
+
+## [2.3.1] - 2026-12-13
+
+- Updated JUCE to 9.0.7.
+- Set manufacturer/company name to ZYMediaProductions and AU/VST3 manufacturer code to ZYMP.
+- The local NAM and WAV slot editor lists files of the same type in the loaded file's folder. Switch files from the dropdown or with the previous and next arrows.
+
+## [2.3.0] - 2026-12-01
+
+- Add AU and VST3 MIDI instruments to hosted plug-in slots; instruments receive incoming MIDI and generate audio in the chain.
+- Browse installed plug-ins in a dedicated pane, including vendor-grouped AU and VST3 effects.
+- Save user presets with the `.zynamfx` extension.
+
 ## [2.2.4] - 2026-11-23
 
 - Hosted effects now follow an external MIDI clock master's transport: Start and Continue set them playing, Stop sets them stopped, and Song Position Pointer re-anchors their beat position. While the master is stopped, their beat position holds instead of advancing. Masters that only send timing pulses (no transport messages) keep the previous always-playing behavior.

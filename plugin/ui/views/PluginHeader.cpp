@@ -61,14 +61,14 @@ PluginHeader::PluginHeader(Services& services)
   stereo_.onToggle = [this](bool stereo) {
     if (onStereoToggle) onStereoToggle(stereo);
   };
-  addAndMakeVisible(stereo_);
+  tools_.addAndMakeVisible(stereo_);
 
   tuner_.setHelpText(help::text(help::Key::tuner));
   tuner_.setFillWhenActive(true);
   tuner_.onClick = [this] {
     if (onToggleTuner) onToggleTuner(!tunerShown_);
   };
-  addAndMakeVisible(tuner_);
+  tools_.addAndMakeVisible(tuner_);
 
   undo_.setHelpText(help::text(help::Key::undo));
   undo_.onClick = [this] {
@@ -78,8 +78,8 @@ PluginHeader::PluginHeader(Services& services)
   redo_.onClick = [this] {
     if (onRedo) onRedo();
   };
-  addAndMakeVisible(undo_);
-  addAndMakeVisible(redo_);
+  tools_.addAndMakeVisible(undo_);
+  tools_.addAndMakeVisible(redo_);
 
   account_.onOpenSettings = [this] {
     if (onOpenSettings) onOpenSettings();
@@ -90,7 +90,16 @@ PluginHeader::PluginHeader(Services& services)
   account_.onLogout = [this] {
     if (onLogout) onLogout();
   };
-  addAndMakeVisible(account_);
+  tools_.addAndMakeVisible(account_);
+  addAndMakeVisible(tools_);
+
+  // Left to right, as the bar reads (JUCE would sort by top edge first).
+  logo_->setExplicitFocusOrder(1);
+  presetBar_.setExplicitFocusOrder(2);
+  tools_.setExplicitFocusOrder(3);
+  int order = 1;
+  for (juce::Component* c : std::initializer_list<juce::Component*>{&stereo_, &tuner_, &undo_, &redo_, &account_})
+    c->setExplicitFocusOrder(order++);
 
   services_.chain.addListener(this);
   services_.session.addListener(this);
@@ -110,6 +119,7 @@ void PluginHeader::sessionChanged() {
   account_.setAuthenticated(session.authenticated());
   account_.setLocalOnly(services_.backend.localOnly());
   const auto user = session.user();
+  account_.setDisplayName(user ? user->name() : juce::String());
   const auto url = user ? user->avatarUrl : juce::String();
   if (url == avatarUrl_ && (url.isNotEmpty() || !session.authenticated())) return;
   avatarUrl_ = url;
@@ -155,12 +165,6 @@ void PluginHeader::resized() {
     return c.getX();
   };
 
-  // The version label is drawn after the ZY monogram (starting at x = 128) into
-  // whatever width the logo box has. A prerelease label is wider than a stable
-  // one ("v2.2.1-beta.3" measures 52px at mono 9px, "v2.2.0" only 24px), and
-  // drawText does not elide, so a fixed 176px box clipped the suffix
-  // mid-glyph. Size the box from the measured label; kLogoWidth stays the floor
-  // so stable builds keep their exact layout.
   constexpr int kVersionX = 128;
   constexpr int kVersionPadding = 10;
   const auto versionLabel = build::displayVersion();
@@ -169,7 +173,8 @@ void PluginHeader::resized() {
           ? 0
           : juce::roundToInt(Fonts::width(Fonts::mono(9.0f), "v" + versionLabel));
   const int logoWidth = juce::jmax(kLogoWidth, kVersionX + versionWidth + kVersionPadding);
-  logo_->setBounds(area.getX(), 14, logoWidth, kLogoHeight);
+  logo_->setBounds(area.getX(), cy - kLogoHeight / 2, logoWidth, kLogoHeight);
+  tools_.setBounds(getLocalBounds());  // placed in header coordinates, then fitted
 
   // Right group, laid out from the right edge: account · undo/redo · tuner ·
   // stereo · presets, 40px apart (16px inside the undo/redo pair).
@@ -178,6 +183,7 @@ void PluginHeader::resized() {
   x = place(undo_, x) - kGroupGap;
   x = place(tuner_, x) - kGroupGap;
   x = place(stereo_, x) - kGroupGap;
+  tools_.fitToChildren();
   place(presetBar_, x);
 }
 

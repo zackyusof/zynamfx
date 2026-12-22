@@ -46,7 +46,7 @@ case "$format" in
       echo "AAX is macOS only in this script (detected $os)" >&2
       exit 1
     fi
-    # Pro Tools (incl. Developer) loads from the system Avid folder —
+    # Pro Tools (incl. Developer) loads from the system Avid folder, the
     # same path as the .pkg. Needs sudo.
     dest_dir="/Library/Application Support/Avid/Audio/Plug-Ins"
     need_sudo=1
@@ -105,7 +105,7 @@ cd $(printf '%q' "$PWD") && $1"
   fi
 }
 
-if compgen -G "${factory_src}/*.t3kpreset" > /dev/null; then
+if compgen -G "${factory_src}/*.zynamfx" > /dev/null; then
   case "$os" in
     Darwin)
       # Replace, don't overlay: presets dropped from (or renamed in) the
@@ -114,8 +114,8 @@ if compgen -G "${factory_src}/*.t3kpreset" > /dev/null; then
       preset_dest="/Library/Application Support/TONE3000/Presets/Factory"
       echo "Installing factory presets to $preset_dest (needs sudo)..."
       as_root mkdir -p "$preset_dest"
-      as_root rm -f "$preset_dest"/*.t3kpreset
-      as_root cp "${factory_src}"/*.t3kpreset "$preset_dest/"
+      as_root rm -f "$preset_dest"/*.zynamfx
+      as_root cp "${factory_src}"/*.zynamfx "$preset_dest/"
       echo "Installed factory presets to $preset_dest"
 
       # Older versions of this script wrote the *user* Factory folder
@@ -125,7 +125,7 @@ if compgen -G "${factory_src}/*.t3kpreset" > /dev/null; then
       # user, and only Factory/: user presets live in Presets/ proper and
       # are untouched.
       clear_legacy_user_factory() {
-        rm -f "$HOME/Library/Application Support/TONE3000/Presets/Factory"/*.t3kpreset
+        rm -f "$HOME/Library/Application Support/TONE3000/Presets/Factory"/*.zynamfx
       }
       run_in_user_home clear_legacy_user_factory
       ;;
@@ -134,8 +134,8 @@ if compgen -G "${factory_src}/*.t3kpreset" > /dev/null; then
         local dest="${XDG_CONFIG_HOME:-$HOME/.config}/TONE3000/Presets/Factory"
         mkdir -p "$dest"
         # Replace, don't overlay (see the Darwin branch).
-        rm -f "$dest"/*.t3kpreset
-        cp resources/factory-presets/*.t3kpreset "$dest/"
+        rm -f "$dest"/*.zynamfx
+        cp resources/factory-presets/*.zynamfx "$dest/"
         echo "Installed factory presets to $dest"
       }
       run_in_user_home install_user_factory_presets

@@ -25,7 +25,7 @@ Framing readMagic(juce::InputStream& in) {
 }
 
 // Windows refuses these as filenames regardless of case or of anything after
-// the first dot ("CON.t3kpreset" and "con.backup.t3kpreset" are both the
+// the first dot ("CON.zynamfx" and "con.backup.zynamfx" are both the
 // console device).
 bool isWindowsReservedName(const juce::String& stem) {
   static const char* const reserved[] = {"CON",  "PRN",  "AUX",  "NUL",  "COM1", "COM2", "COM3",
@@ -119,7 +119,7 @@ bool write(const juce::File& file, const juce::ValueTree& preset) {
 
   // Write-then-rename so a crash or full disk mid-write can't clobber an
   // existing preset. The scratch file sits beside the target (same volume,
-  // so the rename is a rename) under an extension the *.t3kpreset scan never
+  // so the rename is a rename) under an extension the *.zynamfx scan never
   // matches: another plugin instance listing the folder mid-write, or a
   // leftover from a crash, must not show up as a second copy of the preset.
   const juce::File temp = file.getSiblingFile(

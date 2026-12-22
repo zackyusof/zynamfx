@@ -20,7 +20,7 @@
  * writes.
  *
  * Layout:
- *   <user data dir>/TONE3000/Presets/<Name>.t3kpreset    (user presets)
+ *   <user data dir>/TONE3000/Presets/<Name>.zynamfx    (user presets)
  *   <user data dir>/TONE3000/Presets/Factory/…           (read-only factory)
  *   <system data dir>/TONE3000/Presets/Factory/…         (installer-shipped)
  *
@@ -33,14 +33,14 @@
  * Identity vs. filename. A preset's identity is the "id" property inside
  * the file (a uuid minted on first save); the filename is a *view* of its
  * display name, sanitized so the same file is valid on macOS, Windows,
- * Linux and iOS (presetfile::sanitizeStem), with " 2", " 3", … appended on
+ * Linux and iOS (presetfile::sanitizeStem), with " 2", " 3", ... appended on
  * a collision. Ids are exposed as "user:<id>" / "factory:<id>" so the two
  * namespaces can never collide and the UI can tell them apart without extra
  * lookups. Because identity lives inside, renames (which rename the file)
  * and users shuffling files in Finder/Explorer never break the ids stored in
  * order.json or as activePresetId inside DAW projects.
  *
- * Legacy files (pre-readable-names) are named <uuid>.t3kpreset and carry no
+ * Legacy files (pre-readable-names) are named <uuid>.zynamfx and carry no
  * "id"; their id is the filename stem, which is the same uuid, so every id
  * ever handed out keeps resolving. Migration is lazy: the next save-over or
  * rename of such a preset writes the stem in as its "id", rewrites it in
@@ -94,7 +94,8 @@ public:
       install; created on first save). Factory presets live elsewhere. */
   juce::File userPresetsDir() const { return userDir; }
 
-  /** All presets, user first then factory, each section sorted by name. */
+  /** All presets, user first then factory, each section in its custom order
+      (see Ordering in the class comment). */
   std::vector<Info> list() const;
 
   /** Full preset tree for an id, or an invalid tree when missing/corrupt. */
@@ -117,6 +118,12 @@ public:
       Clamped to the factory/user boundary so the browser's sections and the
       global order can't disagree. Persists the whole current order. */
   bool move(const juce::String& id, int delta) const;
+
+  /** ZIP backup of every user preset, with embedded model/IR data and list order. */
+  juce::Result exportBackup(const juce::File& archive) const;
+  /** Add the presets in `files` (backup ZIPs and preset files) after the
+      existing ones. Everything is validated and staged first. */
+  juce::Result importPresets(const juce::Array<juce::File>& files) const;
 
   /** presetfile::sanitizeStem, kept here for callers/tests of the store. */
   static juce::String sanitizeFileStem(const juce::String& name) {

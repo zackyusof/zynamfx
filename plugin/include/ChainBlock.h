@@ -5,11 +5,13 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include "BlockEq.h"
 #include "BlockSpectrum.h"
 #include "ChainOversampler.h"
+#include "IrTail.h"
 #include "NamEngine.h"
 
 // Chain block types
@@ -32,29 +34,82 @@ inline ChainBlockType chainBlockTypeFromString(const juce::String& s) {
   return ChainBlockType::IR;
 }
 
-// Which chain is being processed/edited in stereo mode.
-enum class ChainSide { Left, Right };
+// Main-bus contracts for hosted processors. Effects must retain at least one
+// input and at most two inputs/outputs. Instruments are generators: they may
+// have no input bus, but they still need a mono/stereo main output.
+inline bool hostedInstrumentMainBusLayoutIsSupported(int mainIn, int mainOut) noexcept {
+  return (mainIn == 0 || mainIn <= 2) && mainIn >= 0 &&
+         mainOut >= 1 && mainOut <= 2;
+}
 
-constexpr int kNumLanes = 2;
-inline int laneIndex(ChainSide side) { return side == ChainSide::Right ? 1 : 0; }
+inline bool hostedEffectMainBusLayoutIsSupported(int mainIn, int mainOut) noexcept {
+  return mainIn >= 1 && mainIn <= 2 && mainOut >= 1 && mainOut <= 2;
+}
 
-// Wet-path fade time (see ChainBlock::wetFadeGain): every discontinuous
-// per-block transition (engine swap, power toggle, block add/removal)
-// glides the block's wet mix through bypass over this ramp instead of
-// splicing the waveform (audible click). Also the ramp for the global
-// chain-edit fade (reorder/cross-lane moves mute-splice the chain output).
+// The lanes of the chain, in signal order: Head, then Left and Right side by
+// side, then Tail. Left and Right are the two chains of stereo mode (Left
+// alone is the chain in mono mode). Head and Tail are the shared lanes of a
+// stereo rig: Head holds the blocks ahead of a branch, which run once and
+// feed both chains; Tail holds the blocks after a merge, which both chains
+// run through once they have joined. A shared lane holds blocks only while
+// its routing is set.
+enum class ChainSide { Head, Left, Right, Tail };
+
+constexpr int kNumLanes = 4;
+inline constexpr ChainSide kChainSides[kNumLanes] = {ChainSide::Head, ChainSide::Left,
+                                                     ChainSide::Right, ChainSide::Tail};
+inline int laneIndex(ChainSide side) { return static_cast<int>(side); }
+// The other of the two parallel chains (Left / Right only).
+inline ChainSide otherSide(ChainSide side) {
+  return side == ChainSide::Right ? ChainSide::Left : ChainSide::Right;
+}
+inline const char* chainSideName(ChainSide side) {
+  switch (side) {
+    case ChainSide::Head: return "head";
+    case ChainSide::Tail: return "tail";
+    case ChainSide::Right: return "right";
+    case ChainSide::Left: break;
+  }
+  return "left";
+}
+// The lane a name from the UI or a snapshot refers to, if it is one.
+inline std::optional<ChainSide> chainSideFromName(const juce::String& name) {
+  for (const ChainSide side : kChainSides)
+    if (name == chainSideName(side))
+      return side;
+  return std::nullopt;
+}
+// The child of a ChainSnapshot that stores the lane's blocks.
+inline const char* chainSideTreeName(ChainSide side) {
+  switch (side) {
+    case ChainSide::Head: return "HeadChainBlocks";
+    case ChainSide::Tail: return "TailChainBlocks";
+    case ChainSide::Right: return "RightChainBlocks";
+    case ChainSide::Left: break;
+  }
+  return "ChainBlocks";
+}
+
+// Two ramps cover every discontinuous transition, so none splices the
+// waveform (audible click):
+//
+//  - Wet fade: a block glides its wet mix through bypass (power toggle,
+//    block add/removal; see ChainBlock::wetFadeGain), and structural chain
+//    edits mute-splice the chain output (reorder, cross-lane move, undo).
+//  - Switch ramp: a handover between engines that are both ready, the
+//    outgoing one playing and its replacement already built (a preset
+//    switch; a model or tone switch inside a block, see
+//    ChainBlock::swapWetMuteGain). Nothing is waited on under it, so its
+//    two ramps are the whole audible gap: short enough to read as a cut
+//    while playing, long enough not to click.
 constexpr double kWetFadeSeconds = 0.025;
+constexpr double kSwitchFadeSeconds = 0.006;
 
-// Minimum tiles per lane. A lane always presents at least this many blocks
-// (tones + insert placeholders), and always at least one insert placeholder,
-// so an empty lane shows kMinLaneSlots empty slots, and once the user has
-// filled them all there is still one trailing empty slot to add into. The
-// invariant (insertCount == max(kMinLaneSlots - toneCount, 1)) is enforced by
-// TONE3000Processor::normalizeLaneInserts after every structural change, with
-// one relaxation: while a stereo branch is active, the branch lane's surplus
-// trailing inserts are trimmed below this baseline so its indented rail ends
-// level with the trunk lane (see alignBranchLaneLengths).
-constexpr int kMinLaneSlots = 7;
+// Minimum tiles in a row of the chain view, and the free slot a row always
+// ends in: the baseline of empty slots TONE3000Processor::normalizeLaneInserts
+// keeps in the last lane of each row (see alignLaneLengths for which lanes
+// carry it under each routing).
+constexpr int kMinLaneSlots = 5;
 
 // IR convolver block size cap. juce::dsp::Convolution's zero-latency engines
 // size their FFT partition from ProcessSpec::maximumBlockSize and run a full
@@ -65,10 +120,9 @@ constexpr int kMinLaneSlots = 7;
 // 64-sample callbacks then costs ~90% of a core instead of ~2%. So the
 // convolver's prepared block size is the host's base block *capped* at this
 // (irConvolverBlockSizeFor), and the RT path never feeds it more per call
-// (processConvolverInChunks). Hosts at or below the cap get exactly the
-// partition they always did, so nothing changes for them; hosts above it
-// (or over-promising ones) get a 256 partition and chunked input instead
-// of an oversized FFT per callback.
+// (processConvolverInChunks). Hosts at or below the cap get a partition of
+// their own block size; hosts above it (or over-promising ones) get a 256
+// partition and chunked input instead of an oversized FFT per callback.
 constexpr int kIrConvolverMaxBlockSize = 256;
 
 // The block size convolvers are prepared with for a chain whose base-rate
@@ -83,12 +137,19 @@ inline int irConvolverBlockSizeFor(int chainBaseBlockSize) noexcept {
 // block per callback); above it, the convolver was prepared at the cap and
 // the loop keeps every call within what it was prepared for.
 inline void processConvolverInChunks(juce::dsp::Convolution& convolver,
-                                     const juce::dsp::AudioBlock<float>& block) {
+                                     const juce::dsp::AudioBlock<float>& block,
+                                     IrTail* tail = nullptr,
+                                     bool offline = false) {
   const size_t numSamples = block.getNumSamples();
+  const bool tailHere = offline || numSamples > IrTail::kMaxThreadedBlock;
   constexpr size_t chunkSize = static_cast<size_t>(kIrConvolverMaxBlockSize);
   for (size_t start = 0; start < numSamples; start += chunkSize) {
     auto chunk = block.getSubBlock(start, std::min(chunkSize, numSamples - start));
+    if (tail != nullptr)
+      tail->push(chunk, !tailHere);
     convolver.process(juce::dsp::ProcessContextReplacing<float>(chunk));
+    if (tail != nullptr)
+      tail->addTo(chunk);
   }
 }
 
@@ -113,6 +174,13 @@ struct ChainBlock {
   // Model cache: stores downloaded model data by model ID
   std::map<int, std::vector<uint8_t>> modelCache;
 
+  // Is this block the given tone's block? A restore keeps a live block (and
+  // everything loaded on it) for a snapshot entry with the same id when this
+  // holds; insert slots carry no tone.
+  bool holdsTone(ChainBlockType otherType, int otherToneId) const {
+    return type == otherType && (type == ChainBlockType::INSERT || toneId == otherToneId);
+  }
+
   // True when the block's stored tone can still name this model: it is the
   // active model, or the toneVar models array lists it (local tones keep
   // their full list; catalog tones collapse to the active model on every
@@ -120,7 +188,7 @@ struct ChainBlock {
   // modelCache: saves embed bytes and restores re-seed them only for
   // referenced models (serializeChainToTree / reconcileChainFromTree).
   // Anything else in the cache is an in-memory audition convenience;
-  // persisting those bytes is what bloated DAW projects by hundreds of MB
+  // persisting those bytes would bloat DAW projects by hundreds of MB
   // (issue #127).
   bool referencesModel(int modelId) const {
     if (modelId == activeModelId)
@@ -141,6 +209,7 @@ struct ChainBlock {
   // kept as a bypassed block so projects can recover when it is installed.
   juce::String effectDescriptionXml;
   juce::String effectName;
+  bool effectIsInstrument{false};
   juce::MemoryBlock effectState;
   std::shared_ptr<juce::AudioPluginInstance> effectInstance;
   juce::AudioBuffer<float> effectScratch;
@@ -149,6 +218,7 @@ struct ChainBlock {
   // (including external MIDI clock bytes) without sharing a mutable buffer
   // with another slot. Prepared in prepareChain, never resized on the RT path.
   juce::MidiBuffer effectMidi;
+  bool effectWantsMidi{false};
   // Hosted tempo-synced effects expose their DAW-sync tempo as a parameter.
   // Discovered by name and range in prepareChain; lastHostedTempoBpm keeps the
   // audio thread from writing the parameter on every block.
@@ -195,11 +265,11 @@ struct ChainBlock {
   //    that END at bypass (power off, removal, failure drop, fresh-block
   //    fade-in; unity dry is what plays afterwards anyway).
   //  - true (wet mute): engine swaps end back at wet, and their dry input
-  //    was never audible; at 100% mix crossfading through it blasts ~50 ms
-  //    of the un-cabbed/un-ampped signal (a raw amp head into no cab is a
-  //    loud bright burst). Instead `swapWetMuteGain` mutes just the wet
-  //    term while the dry share of the user's mix holds steady: the old
-  //    engine dips to silence, engines swap, the new one fades in from
+  //    was never audible; at 100% mix crossfading through it blasts the
+  //    un-cabbed/un-ampped signal (a raw amp head into no cab is a loud
+  //    bright burst). `swapWetMuteGain` mutes just the wet term over the
+  //    switch ramp while the dry share of the user's mix holds steady: the
+  //    old engine dips to silence, engines swap, the new one fades in from
   //    silence. wetFadeGain stays at 1 throughout.
   // Both gains are plain multipliers in the mix loop, so the shapes compose
   // (a power toggle mid-swap still glides to bypass through wetFadeGain).
@@ -224,10 +294,11 @@ struct ChainBlock {
   // convolverStereo: IR loaded with Stereo::yes; audio ch0 ⊗ IR ch0, audio ch1 ⊗ IR ch1.
   //   Only created when the IR file actually has >= 2 channels (true stereo IR).
   // The convolution engine is picked at load time by IR length: cab IRs use
-  // JUCE's uniform zero-latency engine, reverb-length IRs the two-stage
-  // non-uniform engine (also zero latency); see prepareBlockModelOffThread.
+  // JUCE's uniform zero-latency engine, reverb-length IRs the same for their
+  // head plus an irTail for the rest; see prepareBlockModelOffThread.
   std::unique_ptr<juce::dsp::Convolution> convolverMono;
   std::unique_ptr<juce::dsp::Convolution> convolverStereo;
+  std::unique_ptr<IrTail> irTailMono, irTailStereo;
   // Convolution always runs at kChainBaseSampleRate: when the chain is
   // oversampled this island decimates the block's wet path to the base rate
   // around the convolver and interpolates back (linear processing gains
@@ -235,6 +306,9 @@ struct ChainBlock {
   // Bypass (zero-cost) at factor 1. See ChainOversampler.h.
   ChainOversampler irBaseRateIsland;
   int irNumChannels{1};  // channels in the loaded IR file (1 or 2)
+  // Off: a stereo IR runs its left channel on both sides. Chain state, on by
+  // default; inert for mono IRs and NAM blocks.
+  bool irStereoEnabled{true};
   // Loaded IR length in base-rate samples (post trim + resample, read off
   // the built engine). Feeds refreshIrTailLength / getTailLengthSeconds so
   // hosts render real reverb tails.
@@ -293,9 +367,11 @@ struct ChainBlock {
   // Per-block meter levels (dB, -60 floor). Written by the audio thread every
   // block, read by the UI via getMeterLevels(). Input is measured post
   // input-gain (what the model actually receives), output post mix + Out
-  // Gain.
+  // Gain. The output is kept per channel (equal on a one-channel lane) so
+  // the card can show a stereo IR's two sides.
   std::atomic<float> inputMeterDb{-60.0f};
-  std::atomic<float> outputMeterDb{-60.0f};
+  std::atomic<float> outputMeterDbL{-60.0f};
+  std::atomic<float> outputMeterDbR{-60.0f};
 
   // Per-block 6-band EQ: on the wet signal after the model by default
   // (before Out Gain and the mix), or between the input gain and the model
@@ -306,6 +382,15 @@ struct ChainBlock {
   // Spectrum analyzer for the EQ editor backdrop. Only fed by the audio thread
   // while the UI has this block's EQ view open (atomic enabled flag).
   BlockSpectrum spectrum;
+
+  void resetIr() {
+    for (auto* convolver : {convolverMono.get(), convolverStereo.get()})
+      if (convolver != nullptr)
+        convolver->reset();
+    for (auto* tail : {irTailMono.get(), irTailStereo.get()})
+      if (tail != nullptr)
+        tail->reset();
+  }
 
   ChainBlock(const std::string& blockId, ChainBlockType blockType)
       : id(blockId), type(blockType), toneId(0), activeModelId(0), loaded(false),

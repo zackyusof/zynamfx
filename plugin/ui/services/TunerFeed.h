@@ -17,9 +17,11 @@ class TunerFeed : private UiClock::Listener {
 public:
   static constexpr int kHoldMs = 900;
   static constexpr float kMinConfidence = 0.5f;
-  // Per-tick weight of the new cents reading: a ~100 ms time constant at
-  // UiClock::kHz, enough to hide detector jitter without lagging a bend.
-  static constexpr float kCentsSmoothing = 0.3f;
+  // Per-tick weight of the new cents reading: a ~100 ms time constant,
+  // enough to hide detector jitter without lagging a bend. A weight of 0.3
+  // at 30 Hz halves over two ticks, which is the same decay as 0.51 at 60 Hz.
+  // Rescale it the same way if UiClock::kHz changes again.
+  static constexpr float kCentsSmoothing = 0.51f;
 
   struct State {
     bool hasSignal = false;

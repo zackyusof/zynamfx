@@ -5,6 +5,7 @@
 #include <map>
 
 #if JUCE_MAC
+#include <AudioToolbox/AudioToolbox.h>
 #include <CoreFoundation/CoreFoundation.h>
 #endif
 
@@ -18,8 +19,7 @@ std::unique_ptr<juce::AudioPluginFormatManager> makeFormatManager() {
 
 bool parseDescription(const juce::String& xml, juce::PluginDescription& description) {
   auto document = juce::XmlDocument::parse(xml);
-  return document != nullptr && description.loadFromXml(*document) &&
-         !description.isInstrument;
+  return document != nullptr && description.loadFromXml(*document);
 }
 
 std::shared_ptr<juce::AudioPluginInstance> instantiateEffect(
@@ -54,9 +54,12 @@ std::shared_ptr<juce::AudioPluginInstance> instantiateEffect(
 
   const int mainIn = instance->getChannelCountOfBus(true, 0);
   const int mainOut = instance->getChannelCountOfBus(false, 0);
-  if (mainIn < 1 || mainIn > 2 || mainOut < 1 || mainOut > 2) {
+  const bool supported = description.isInstrument
+                             ? hostedInstrumentMainBusLayoutIsSupported(mainIn, mainOut)
+                             : hostedEffectMainBusLayoutIsSupported(mainIn, mainOut);
+  if (!supported) {
     juce::Logger::writeToLog(
-        "[Hosted effect] Unsupported main-bus channel layout: " + description.name + " (" +
+        "[Hosted plug-in] Unsupported main-bus channel layout: " + description.name + " (" +
         juce::String(mainIn) + " in / " + juce::String(mainOut) + " out)");
     return {};
   }
@@ -150,40 +153,106 @@ juce::String TONE3000Processor::vendorForBundle(const juce::String& bundlePath) 
 }
 
 juce::var TONE3000Processor::listHostedEffectBundles() const {
-  // Vendors group their effects in their own subdirectories under the
-  // standard roots, so the walk is recursive; the wildcards only match
-  // bundle-shaped directories, so bundle contents are never descended into
-  // as results.
-  return listHostedEffectBundlesFrom(
-      {"/Library/Audio/Plug-Ins/Components", "/Library/Audio/Plug-Ins/VST3"});
+  // zygig parity: scan both standard roots — vendors ship either flat
+  // (FabFilter.component) or in a folder of their own (VST3/Analog Obsession),
+  // so the walk follows subfolders to a capped depth, never into a bundle.
+  juce::Array<juce::var> result;
+#if JUCE_MAC
+  const auto scanRoot = [&](const juce::File& root) {
+    const auto components = root.getChildFile("Components");
+    const auto vst3 = root.getChildFile("VST3");
+    if (components.isDirectory()) {
+      auto found = listHostedEffectBundlesFrom({components.getFullPathName()});
+      if (const auto* array = found.getArray())
+        result.addArray(*array);
+    }
+    if (vst3.isDirectory()) {
+      auto found = listHostedEffectBundlesFrom({vst3.getFullPathName()});
+      if (const auto* array = found.getArray())
+        result.addArray(*array);
+    }
+  };
+  scanRoot(juce::File("/Library/Audio/Plug-Ins"));
+  scanRoot(juce::File::getSpecialLocation(juce::File::userHomeDirectory)
+               .getChildFile("Library/Audio/Plug-Ins"));
+#endif
+  return result;
 }
 
 juce::var TONE3000Processor::listHostedEffectBundlesFrom(
     const juce::StringArray& roots) const {
   juce::Array<juce::var> result;
-  auto addDir = [&result](const juce::String& dir, const juce::String& wildcard, const juce::String& format) {
-    const juce::File folder(dir);
-    if (!folder.isDirectory())
-      return;
-    for (const auto& entry : juce::RangedDirectoryIterator(
-             folder, /*recursive*/ true, wildcard, juce::File::findDirectories)) {
-      auto* item = new juce::DynamicObject();
-      item->setProperty("name", entry.getFile().getFileNameWithoutExtension());
-      item->setProperty("format", format);
-      item->setProperty("path", entry.getFile().getFullPathName());
+  // Vendors ship either flat (FabFilter.component) or in a folder of their own
+  // (VST3/Analog Obsession/*.vst3, VST3/Roland/*.vst3), so the scan follows one
+  // level of subfolders — and stops at a bundle instead of walking into its
+  // Contents tree. Depth is capped so a stray deep tree cannot stall the UI.
+  const auto scan = [&result](const juce::File& folder, const juce::File& root,
+                              int depth, auto& self) -> void {
+    for (const auto& entry : juce::RangedDirectoryIterator(folder, /*recursive*/ false, "*",
+                                                           juce::File::findDirectories)) {
+      const auto file = entry.getFile();
+      if (file.getFileNameWithoutExtension().equalsIgnoreCase(T3K_DISPLAY_NAME))
+        continue;
+      if (file.hasFileExtension(".component") || file.hasFileExtension(".vst3")) {
+        auto* item = new juce::DynamicObject();
+        item->setProperty("name", file.getFileNameWithoutExtension());
+        item->setProperty("format", file.hasFileExtension(".vst3") ? "VST3" : "AudioUnit");
+        item->setProperty("path", file.getFullPathName());
 #if JUCE_MAC
-      item->setProperty("vendor", vendorFromBundleId(bundleIdentifier(entry.getFile())));
+        auto vendor = vendorFromBundleId(bundleIdentifier(file));
+        // No bundle id (common for VST3): the folder the bundle sits in is the
+        // vendor's own name, which is better than a bucket called "Other".
+        if (vendor == "Other") {
+          const auto relative = file.getRelativePathFrom(root);
+          const auto parts = juce::StringArray::fromTokens(relative, juce::File::getSeparatorString(), "");
+          if (parts.size() > 1 && parts[0] != "..")
+            vendor = parts[0];
+        }
+        item->setProperty("vendor", vendor);
 #else
-      item->setProperty("vendor", "Other");
+        item->setProperty("vendor", "Other");
 #endif
-      result.add(juce::var(item));
+        result.add(juce::var(item));
+        continue;  // a bundle: never descend into it
+      }
+      if (depth > 0)
+        self(file, root, depth - 1, self);
     }
   };
   for (const auto& root : roots) {
-    addDir(root, "*.component", "AudioUnit");
-    addDir(root, "*.vst3", "VST3");
+    const juce::File folder(root);
+    if (folder.isDirectory())
+      scan(folder, folder, 2, scan);
   }
   return result;
+}
+
+// How many third-party AudioUnits this machine registers that this host could
+// instantiate — the plug-in browser's AU gate. Counting them is a plain
+// AudioComponent walk; asking every AU to load to find out is what crashed
+// this codebase before (see the validation note below).
+int TONE3000Processor::registeredHostedPlugins(const juce::String& format) const {
+  if (format != "AudioUnit")
+    return -1;  // VST3 is file based: the bundle list is the whole answer.
+#if JUCE_MAC
+  AudioComponentDescription any{};
+  int count = 0;
+  for (AudioComponent comp = nullptr; (comp = AudioComponentFindNext(comp, &any)) != nullptr;) {
+    AudioComponentDescription found{};
+    if (AudioComponentGetDescription(comp, &found) != noErr)
+      continue;
+    if (found.componentType != kAudioUnitType_MusicDevice &&
+        found.componentType != kAudioUnitType_Effect &&
+        found.componentType != kAudioUnitType_MusicEffect)
+      continue;
+    if (found.componentManufacturer == kAudioUnitManufacturer_Apple)
+      continue;
+    ++count;
+  }
+  return count;
+#else
+  return -1;
+#endif
 }
 
 juce::var TONE3000Processor::listHostedEffects() const {
@@ -206,7 +275,7 @@ juce::var TONE3000Processor::listHostedEffects() const {
       juce::OwnedArray<juce::PluginDescription> descriptions;
       format->findAllTypesForFile(descriptions, identifier);
       for (const auto* description : descriptions) {
-        if (description == nullptr || description->isInstrument ||
+        if (description == nullptr ||
             description->name.containsIgnoreCase("TONE3000") ||
             description->name.containsIgnoreCase("zynamfx"))
           continue;
@@ -218,6 +287,7 @@ juce::var TONE3000Processor::listHostedEffects() const {
         item->setProperty("manufacturer", description->manufacturerName);
         item->setProperty("format", format->getName());
         item->setProperty("description", xml->toString());
+        item->setProperty("instrument", description->isInstrument);
         result.add(juce::var(item));
       }
     }
@@ -241,6 +311,7 @@ std::string TONE3000Processor::addHostedEffect(const juce::String& xml,
   auto block = std::make_unique<ChainBlock>(id, ChainBlockType::EFFECT);
   block->effectDescriptionXml = xml;
   block->effectName = description.name;
+  block->effectIsInstrument = description.isInstrument;
   block->effectInstance = std::move(instance);
   block->loaded = true;
   prepareBlockForChainRate(*block);
@@ -271,7 +342,7 @@ std::string TONE3000Processor::addHostedEffect(const juce::String& xml,
     *slot = std::move(block);
   else
     target->push_back(std::move(block));
-  alignBranchLaneLengths();
+  alignLaneLengths();
   bumpChainRevision();
   triggerAsyncUpdate();
   return id;
@@ -291,7 +362,7 @@ std::string TONE3000Processor::addHostedEffectFromFile(
     juce::OwnedArray<juce::PluginDescription> descriptions;
     format->findAllTypesForFile(descriptions, bundle.getFullPathName());
     for (const auto* description : descriptions) {
-      if (description == nullptr || description->isInstrument)
+      if (description == nullptr)
         continue;
       if (auto xml = description->createXml())
         return addHostedEffect(xml->toString(), targetInsertId);
@@ -304,6 +375,9 @@ void TONE3000Processor::restoreHostedEffect(ChainBlock& block) {
   block.effectInstance = instantiateEffect(block.effectDescriptionXml, block.effectState,
                                             chainSampleRate(), chainDomainBlockSize());
   block.loaded = block.effectInstance != nullptr;
+  juce::PluginDescription description;
+  block.effectIsInstrument =
+      parseDescription(block.effectDescriptionXml, description) && description.isInstrument;
   if (block.loaded)
     prepareHostedEffectBlock(block);
   block.loadFailed = !block.loaded;

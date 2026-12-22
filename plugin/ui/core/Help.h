@@ -4,6 +4,8 @@
 // in a single pass (`Right-click` -> `Touch and hold`, `click` -> `tap`).
 #pragma once
 
+#include <functional>
+
 #include <juce_core/juce_core.h>
 
 namespace t3k::ui::help {
@@ -14,10 +16,10 @@ enum class Key {
   inputModeRight, outputLevel, outputBalance, autoBalance,
   // Faceplate: gate, pitch shift, tone stack, stereo image (spread / align)
   gate, gatePower, gateRelease, gateHold, gateRange,
-  pitch, pitchPower, pitchStep, pitchTonality, pitchWindow,
+  pitch, pitchPower, pitchStep, pitchTonality, pitchWindow, pitchMix,
   toneBass, toneMiddle, toneTreble, tonePower,
   spreadOffset, spreadWobble, spreadWobblePower, spreadCrossover, spreadCrossoverPower,
-  spreadDiffuse, spreadAdvert, spreadPower, imageCorrelation, spreadMonoOutput, spreadDualMono,
+  spreadDiffuse, spreadPre, spreadAdvert, spreadPower, imageCorrelation, spreadMonoOutput, spreadDualMono,
   alignOffset, alignWobble, alignWobblePower, alignCrossover, alignCrossoverPower,
   alignDiffuse, alignAdvert, alignPower, autoAlign,
   // Top bar
@@ -29,14 +31,23 @@ enum class Key {
   browserSearch, browserSearchProfile, browserMoreFilters, browserFewerFilters, browserVerified, browserProfile, browserGear,
   browserSort, browserFormat, browserTags, browserMakes, browserCreators, browserCalibrated,
   browserClearFilter, browserProfileLocked, browserCalibratedIr, browserBackToTrending,
+  browserAudio, browserAudioRemove, browserAudioRetry, browserAudioChoose,
+  browserAudition, browserAuditionStop,
   // Sign-in screen
   signInBack, signInCopyLink, signInPhone, signInNewCode, signInRetry, signInDismiss,
   // Chain gallery
   addTile, closeToneBrowser, copyBlock, pasteBlock, loadFileTile, loadFolderTile, blockPower,
   retryLoad, swapTone, removeBlock, panLeft, panRight, panLink, monoSum, panMonoSum, soloLeft,
-  soloRight, invertLeft, invertRight, swapChains, branchGap, branchJunction, mergeGap, mergeJunction,
+  soloRight, invertLeft, invertRight, swapChains, routingGap, branchJunction, mergeJunction,
+  branchHere, mergeHere, mergedSum, panMerged, alignDeckMerged,
+  // Fork compatibility: the pre-merge chain gallery asked for these two; kept
+  // so a caller that still names them compiles (routingGap/Branch Point and
+  // Merge Point replace them upstream).
+  branchGap, mergeGap,
   // Block card
   blockIn, blockOut, blockOutIr, blockMix, blockNormalize, blockNormalizeOverridden, blockSize,
+  irStereo, irMonoUser, irMonoFile, irMonoNamAfter, irMonoStereoChains, irMonoDualMono, irMonoOutput,
+  irMonoSpread,
   blockSizeChip, blockCalibrated, blockUncalibrated, eqToggle, toneInfo, toneInfoLogin, viewOnT3k,
   favoriteTone, unfavoriteTone, eqSlidersView, eqCurveView, eqReset, eqPre, eqPower, shareTone,
   modelSelectSignedOut, backToChain,
@@ -44,6 +55,8 @@ enum class Key {
   eqFader, eqFaderPass, eqDot, eqFreqChip, eqGainChip, eqQChip,
   // Meters
   clipDot,
+  // Plug-in browser pane (zygig parity)
+  pluginSearch, pluginVendor, pluginItem, pluginClose,
   // The hint bar itself
   cpuLoad, hideHints,
 };
@@ -60,9 +73,20 @@ juce::String bandType(const juce::String& label);
 // first ": " ("Undo: step back..." -> "Undo"), or the whole hint without one.
 juce::String lead(const juce::String& hint);
 
+// A hint as a screen reader's help: without a lead that repeats the
+// control's name ("Undo: revert last chain edit." after "Undo" becomes
+// "Revert last chain edit."), so the name is not spoken twice. The hint bar
+// keeps the full hint.
+// Desktop "Right-click: advanced." also names Shift+F10, the keyboard way.
+juce::String spokenHelp(const juce::String& name, const juce::String& hint);
+
 // Speak a status change that only paints somewhere else (a toast, a banner,
 // results landing) through the platform's screen reader, if one is running.
 // Interrupts nothing: it queues after whatever is being read.
 void announce(const juce::String& text);
+
+// Also hand every announcement to `observer` (nullptr stops). For the UI
+// self-tests, which check what would be spoken; the product never sets it.
+void observeAnnouncements(std::function<void(const juce::String&)> observer);
 
 }  // namespace t3k::ui::help

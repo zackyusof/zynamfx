@@ -17,15 +17,18 @@
 #include "widgets/DragScroller.h"
 #include "services/ChainStore.h"
 #include "services/Services.h"
+#include "widgets/AccessibleGroup.h"
 
 namespace t3k::ui {
 
 class BlockDetail : public juce::Component, private ChainStore::Listener, private juce::ComponentListener {
 public:
-  static constexpr int kPadY = 8;
-  static constexpr int kBackGap = 8;
+  std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override { return a11y::groupHandler(*this); }
+  static constexpr int kPadY = 24;
+  static constexpr int kBackGap = 16;
 
   BlockDetail(Services& services, const std::string& blockId);
+  const std::string& blockId() const { return blockId_; }
   ~BlockDetail() override;
 
 

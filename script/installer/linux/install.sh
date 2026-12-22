@@ -35,12 +35,12 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 # Runtime dependency handling
 
-# Captured once: `ldconfig -p | grep -q ...` (the previous approach) is racy
-# under `set -o pipefail`: grep -q exits as soon as it finds a match, which
+# Captured once: piping `ldconfig -p` into `grep -q` per library is racy
+# under `set -o pipefail`. grep -q exits as soon as it finds a match, which
 # can SIGPIPE a still-writing ldconfig, and pipefail then reports that SIGPIPE
-# exit as the whole pipeline failing even though grep found the library. That
-# made this script randomly claim present libraries were missing. Matching in-shell against a single captured snapshot avoids the
-# pipe entirely.
+# exit as the whole pipeline failing even though grep found the library, so
+# present libraries read as missing at random. Matching in-shell against a
+# single captured snapshot avoids the pipe entirely.
 LDCONFIG_CACHE="$(ldconfig -p 2>/dev/null || true)"
 
 # Returns 0 if a shared library is resolvable by the dynamic loader.
@@ -201,8 +201,8 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   rm -f "$DATA_DIR/icons/hicolor/512x512/apps/tone3000.png"
   # Remove only the factory presets this tarball shipped (matched by stem),
   # never the user's own saved presets.
-  if compgen -G "${HERE}/factory-presets/*.t3kpreset" > /dev/null; then
-    for f in "${HERE}/factory-presets"/*.t3kpreset; do
+  if compgen -G "${HERE}/factory-presets/*.zynamfx" > /dev/null; then
+    for f in "${HERE}/factory-presets"/*.zynamfx; do
       rm -f "$FACTORY_DIR/$(basename "$f")"
     done
     rmdir "$FACTORY_DIR" 2>/dev/null || true
@@ -252,14 +252,14 @@ echo "Installing standalone app to $BIN_DIR ..."
 mkdir -p "$BIN_DIR"
 install -m 755 "$HERE/TONE3000" "$BIN_DIR/TONE3000"
 
-if compgen -G "${HERE}/factory-presets/*.t3kpreset" > /dev/null; then
+if compgen -G "${HERE}/factory-presets/*.zynamfx" > /dev/null; then
   echo "Installing factory presets to $FACTORY_DIR ..."
   mkdir -p "$FACTORY_DIR"
   # Replace, don't overlay: presets dropped from (or renamed in) the shipped
   # set would otherwise linger from a previous install. User presets live in
   # the parent directory and are untouched.
-  rm -f "$FACTORY_DIR"/*.t3kpreset
-  cp "${HERE}/factory-presets"/*.t3kpreset "$FACTORY_DIR/"
+  rm -f "$FACTORY_DIR"/*.zynamfx
+  cp "${HERE}/factory-presets"/*.zynamfx "$FACTORY_DIR/"
 fi
 
 # Desktop entry + icon so the standalone shows up in app launchers with the
@@ -289,7 +289,7 @@ echo "  VST3:       $VST3_DIR/TONE3000.vst3 (rescan plug-ins in your DAW)"
 echo "  LV2:        $LV2_DIR/TONE3000.lv2"
 echo "  CLAP:       $CLAP_DIR/TONE3000.clap"
 echo "  Standalone: $BIN_DIR/TONE3000 (desktop entry: applications menu > TONE3000)"
-if [[ -d "$FACTORY_DIR" ]] && compgen -G "${FACTORY_DIR}/*.t3kpreset" > /dev/null; then
+if [[ -d "$FACTORY_DIR" ]] && compgen -G "${FACTORY_DIR}/*.zynamfx" > /dev/null; then
   echo "  Presets:    $FACTORY_DIR"
 fi
 if ! echo ":$PATH:" | grep -q ":$BIN_DIR:"; then

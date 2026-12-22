@@ -16,12 +16,12 @@
 #include <vector>
 
 #include "core/Result.h"
+#include "model/AudioSearch.h"
 #include "model/Tone.h"
 #include "model/ToneQuery.h"
 
 namespace t3k::ui {
 
-// One page of tone results (the API's PaginatedResponse<Tone[]>).
 // One option of a taxonomy filter: a tag or make name, or a creator's
 // username with their avatar.
 struct TaxonomyEntry {
@@ -29,6 +29,7 @@ struct TaxonomyEntry {
   juce::String avatarUrl;  // creators only
 };
 
+// One page of tone results (the API's PaginatedResponse<Tone[]>).
 struct TonePage {
   std::vector<Tone> data;
   int page = 1;
@@ -68,7 +69,16 @@ public:
   // takes the redirect from whichever browser completes it), and the device
   // flow (RFC 8628: a code entered on another device) once
   // startDeviceFlow() is called. `browserProblem` is set when the launcher
-  // itself refused to open the system browser, so the copy says so.
+  // itself refused to open the system browser, so the copy says so. With no
+  // listener to take the redirect, `authorizeUrl` stays empty and the flow
+  // starts on the device code.
+  //
+  // `deviceOnly`: this process has no browser to send anywhere (the AUv3 on
+  // iPadOS: an app extension cannot open Safari or present the in-app
+  // sheet), so the flow went straight to the device code, there is no
+  // `authorizeUrl` to copy, and the screen says that signing in with the
+  // TONE3000 app works too: the plugin shares the app's session and the
+  // session adopts a sign-in made there while the flow is up.
   struct AuthFlow {
     enum class Phase { idle, leaving, returning, error };
     Phase phase = Phase::idle;
@@ -79,6 +89,7 @@ public:
     // in-editor browser intercepts this navigation and replays it from the
     // app, so WebKit never has to reach the local listener itself.
     juce::String redirectUri;
+    bool deviceOnly = false;
 
     struct Device {
       enum class State { requesting, waiting, failed };
@@ -126,7 +137,12 @@ public:
   // architecture filter, which is all the plugin loads).
   virtual void listToneModels(int toneId, const juce::String& format,
                               Reply<std::vector<Model>> reply) = 0;
-  // Catalog writes (favorite / unfavorite) go to the API.
+  // The catalog tone a file is a copy of, by its content hash (native's
+  // ContentHash.h): GET /models/lookup for the models holding that content,
+  // then the tone of the oldest one the user can read. No tone when nothing
+  // matches. Signed in only.
+  virtual void findToneByContent(const juce::String& contentHash, Reply<std::optional<Tone>> reply) = 0;
+  // PUT / DELETE /tones/{id}/favorite (idempotent).
   virtual void setToneFavorite(int toneId, bool favorite, Done done) = 0;
   // One page from a permitted bounded list endpoint. Custom search is not
   // issued by the public integration.
@@ -136,10 +152,29 @@ public:
   virtual void listTrending(const juce::String& gear, Reply<std::vector<Tone>> reply) = 0;
   // Custom taxonomy lookups are disabled in the public integration.
   virtual void listTaxonomy(Taxonomy kind, const juce::String& text, Reply<std::vector<TaxonomyEntry>> reply) = 0;
-  // Resolve a tone picked in the browser: the tone, its first loadable
-  // model and a fresh token for native, then onToneSelected. `done` reports
-  // failure (the card shows a pick error).
-  virtual void selectTone(int toneId, Done done) = 0;
+  // Search by audio (signed in only)
+  // Stage a clip's WAV for embedding: POST /uploads, then the PUT of its
+  // bytes. Replies with the `upload_id`; `progress` follows the bytes, 0 to 1.
+  virtual void stageAudio(const juce::String& filename, const juce::MemoryBlock& wav,
+                          std::function<void(float)> progress, Reply<juce::String> reply) = 0;
+  // POST /embeddings: the staged recording's Tone2Vec vector, kept as
+  // received. An upload_id works once, whether or not this succeeds.
+  virtual void embedAudio(const juce::String& uploadId, Reply<juce::var> reply) = 0;
+  // POST /models/similar: the tones that sound most like the vector, nearest
+  // first, one per tone, under the query's gear, tags, makes and creators.
+  virtual void similarTones(const juce::var& embedding, const ToneQuery& query, Reply<std::vector<Tone>> reply) = 0;
+  // Everything native needs to load a tone: the tone with its first
+  // loadable model embedded, and a fresh token pushed to native before the
+  // reply.
+  virtual void resolveTone(int toneId, Reply<Tone> reply) = 0;
+  // A tone picked in the browser: resolved, then onToneSelected. `done`
+  // reports failure (the card shows a pick error).
+  void selectTone(int toneId, Done done) {
+    resolveTone(toneId, [this, done = std::move(done)](Result<Tone> tone) {
+      if (tone && onToneSelected) onToneSelected(*tone);
+      if (done) done(tone ? juce::String() : tone.error);
+    });
+  }
 
   // Native downloads
   // Native fetches model files itself with a Bearer header. Guarantee it
@@ -177,7 +212,10 @@ public:
   virtual void probeSecureConnection(std::function<void(Probe)> reply) = 0;
 
   // Update check (useUpdateNotice.ts)
-  // Disabled for public builds; updates are published through releases.
+  // GET /plugin/version, with the Bearer when signed in (beta payloads),
+  // X-Device-Id, X-Plugin-Version (the running build) and
+  // X-Plugin-Platform; the raw JSON
+  // body, validated by UpdateCheck.
   virtual void fetchPluginVersion(Reply<juce::var> reply) = 0;
 
 protected:
@@ -203,6 +241,9 @@ public:
   void listToneModels(int, const juce::String&, Reply<std::vector<Model>> reply) override {
     reply(Result<std::vector<Model>>::fail(kNotSignedIn));
   }
+  void findToneByContent(const juce::String&, Reply<std::optional<Tone>> reply) override {
+    reply(Result<std::optional<Tone>>::fail(kNotSignedIn));
+  }
   void setToneFavorite(int, bool, Done done) override { done(kNotSignedIn); }
   void searchTones(const ToneQuery&, int, int, Reply<TonePage> reply) override {
     reply(Result<TonePage>::fail(kNotSignedIn));
@@ -213,7 +254,15 @@ public:
   void listTaxonomy(Taxonomy, const juce::String&, Reply<std::vector<TaxonomyEntry>> reply) override {
     reply(Result<std::vector<TaxonomyEntry>>::fail(kNotSignedIn));
   }
-  void selectTone(int, Done done) override { done(kNotSignedIn); }
+  void stageAudio(const juce::String&, const juce::MemoryBlock&, std::function<void(float)>,
+                  Reply<juce::String> reply) override {
+    reply(Result<juce::String>::fail(kNotSignedIn));
+  }
+  void embedAudio(const juce::String&, Reply<juce::var> reply) override { reply(Result<juce::var>::fail(kNotSignedIn)); }
+  void similarTones(const juce::var&, const ToneQuery&, Reply<std::vector<Tone>> reply) override {
+    reply(Result<std::vector<Tone>>::fail(kNotSignedIn));
+  }
+  void resolveTone(int, Reply<Tone> reply) override { reply(Result<Tone>::fail(kNotSignedIn)); }
   void ensureNativeAuth(Done done) override { done(kNotSignedIn); }
   void login(LoginIntent) override {}
   void logout() override {}

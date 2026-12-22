@@ -53,6 +53,7 @@ ToneTile::ToneTile(Services& services, const ChainItem& block, int size)
   addMouseListener(&hover_, true);
   services.pointer.addListener(this);
   hostedEffectGraphics().addChangeListener(this);  // repaint when a slot graphic arrives
+  services.identity.addListener(this);
 
   setBlock(block);
   setHovered(false);
@@ -61,6 +62,7 @@ ToneTile::ToneTile(Services& services, const ChainItem& block, int size)
 
 ToneTile::~ToneTile() {
   hostedEffectGraphics().removeChangeListener(this);
+  services().identity.removeListener(this);
   services().pointer.removeListener(this);
   removeMouseListener(&hover_);
 }
@@ -85,14 +87,23 @@ void ToneTile::syncEffectGraphic() {
 }
 
 void ToneTile::setBlock(const ChainItem& block) {
-  block_ = block;
+  // A local file wears the TONE3000 tone it matches.
+  block_ = services().identity.shown(block);
   enabled_ = block.params.enabled;
-  setHelpText(help::toneTile(block.tone.title));
-  setTitle(block.tone.title);
-  image_.setTone(block.tone.image, block.tone.gear, block.tone.local, kGlyphSize);
+  const auto& tone = block_.tone;
+  setHelpText(help::toneTile(tone.title));
+  setTitle(tone.title);
+  power_.setTitle("Enable " + tone.title);
+  swap_.setTitle("Replace " + tone.title);
+  remove_.setTitle("Remove " + tone.title);
+  image_.setTone(tone.artwork(), tone.gear, tone.local, kGlyphSize);
   syncEffectGraphic();
   swap_.setVisible(!block.isEffect);
   syncState();
+}
+
+void ToneTile::toneIdentityChanged() {
+  if (const auto* block = services().chain.state().findBlock(block_.blockId)) setBlock(*block);
 }
 
 // A model download/prepare is in flight: `modelLoading` covers switches

@@ -6,6 +6,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -23,9 +24,16 @@ public:
 
   // Open the OS picker (one at a time: a second request while a dialog is up
   // is ignored, like the editor resolved it as cancelled) and load the pick.
-  void pick(const std::string& targetBlockId, Kind kind);
+  // `from` is the control that asked: where the platform allows no window
+  // of the picker's own (an iOS app extension, the AUv3), it is presented
+  // over that control's window instead.
+  void pick(const std::string& targetBlockId, Kind kind, juce::Component& from);
   // An OS drag dropped files onto a tile: load the first (a file or folder).
   void drop(const std::string& targetBlockId, const juce::StringArray& paths);
+
+  // Scans the original file's immediate folder off the message thread.
+  using SiblingsCallback = std::function<void(juce::Array<juce::File>, int)>;
+  static void listSiblings(const juce::File& source, SiblingsCallback callback);
 
 private:
   void report(const juce::String& error);

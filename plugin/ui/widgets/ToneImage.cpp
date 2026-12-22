@@ -17,18 +17,32 @@ ToneImage::ToneImage(ImageLoader& loader) : loader_(loader) {
   setOpaque(true);
 }
 
+namespace {
+// The stored file a URL names: its last path segment, without the query.
+juce::String fileName(const juce::String& url) {
+  return url.upToFirstOccurrenceOf("?", false, false).fromLastOccurrenceOf("/", false, false);
+}
+}  // namespace
+
 void ToneImage::setTone(const juce::String& imageUrl, const juce::String& gear, bool local,
                         int glyphSize) {
   gear_ = gear;
   local_ = local;
   glyphSize_ = glyphSize;
   if (imageUrl != url_) {
-    // A new URL (tone swap / model switch) gets a fresh chance to load.
+    // A new URL (tone swap / model switch) gets a fresh chance to load. The
+    // same picture at another address (TONE3000 serves artwork from more
+    // than one host: a stored tone can name one and the API another) stays
+    // up until its copy arrives.
+    const bool samePicture =
+        image_.isValid() && fileName(imageUrl).isNotEmpty() && fileName(imageUrl) == fileName(url_);
     url_ = imageUrl;
-    image_ = {};
-    if (!local_ && url_.isNotEmpty())
-      loader_.load(url_, ImageLoader::kArtSide, request_, [this](const juce::Image& image) {
-        image_ = image; base_ = {}; repaint();
+    if (!samePicture) image_ = {};
+    if (url_.isNotEmpty())
+      loader_.load(url_, ImageLoader::kArtSide, request_, [this, samePicture](const juce::Image& image) {
+        if (image.isValid() || !samePicture) image_ = image;
+        base_ = {};
+        repaint();
       });
     else
       request_.cancel();
@@ -94,7 +108,7 @@ void ToneImage::rebuildBase(float scale) {
     base_ = bitmap::cover(injected_, w, h, scale);
     return;
   }
-  if (!local_ && image_.isValid()) {
+  if (image_.isValid()) {
     base_ = bitmap::cover(image_, w, h, scale);
     return;
   }
@@ -107,16 +121,11 @@ void ToneImage::rebuildBase(float scale) {
   g.fillRect(box);
   const float size = glyphSize_ > 0 ? static_cast<float>(glyphSize_)
                                     : static_cast<float>(juce::roundToInt(box.getWidth() * 0.4f));
-  // Local files carry a gear only when native could infer one from the file
-  // (see finishLocalToneLoad); otherwise the generic file glyph, never
-  // svgFor's catalog default of an amp.
-  const auto accent=blockart::colour(gear_);
-  g.setColour(accent.withAlpha(0.07f));
-  g.fillRoundedRectangle(box.reduced(8),6.0f);
-  g.setColour(accent.withAlpha(0.3f));
-  g.drawRoundedRectangle(box.reduced(8),6.0f,1.0f);
-  blockart::draw(g,box.withSizeKeepingCentre(size,size),gear_);
-
+  // A local file has a gear when it matches a TONE3000 tone or native could
+  // infer one from it (see finishLocalToneLoad); otherwise the generic file
+  // glyph, never svgFor's catalog default of an amp.
+  Icons::draw(g, local_ && gear_.isEmpty() ? gear::kFileIcon : gear::svgFor(gear_),
+              box.withSizeKeepingCentre(size, size), theme::kGray);
 }
 
 void ToneImage::paint(juce::Graphics& g) {

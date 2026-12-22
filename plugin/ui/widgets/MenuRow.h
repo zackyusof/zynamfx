@@ -1,9 +1,10 @@
 // Dropdown row: optional icon + 14px label, rounded hover fill (AccountMenu.tsx
-// and TileMenu.tsx share this look).
+// and TileMenu.tsx share this look), or a lone glyph (the routing menu).
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <functional>
 #include <optional>
 
 #include "core/Icons.h"
@@ -29,18 +30,31 @@ public:
   MenuRow(const juce::String& label, std::optional<Icon> icon, Metrics metrics = kDropdown);
 
   void setLabelColour(juce::Colour colour);
+  // Show this glyph (a CustomIcons.h constant) alone, centred, in place of
+  // the icon and label. The label stays the row's accessible name.
+  void setGlyph(const char* svg);
   void setDisabledLook(bool disabled);
+  // Marks the row as the current choice (the pane's vendor column): a
+  // HIGHLIGHT fill and a white label, so the list keeps showing where you are.
+  void setSelected(bool selected);
   // Width the row wants for its content (icon + gap + label + padding).
   int preferredWidth() const;
 
+  // Focus arriving (Tab, or a keyboard walk of the list): a Viewport does not
+  // follow focus, so the owner scrolls the row into view from here.
+  std::function<void()> onFocus;
+
   void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
+  void focusGained(juce::Component::FocusChangeType cause) override;
 
 private:
   juce::String label_;
   std::optional<Icon> icon_;
+  const char* glyph_ = nullptr;
   Metrics metrics_;
   juce::Colour labelColour_;
   bool disabledLook_ = false;
+  bool selected_ = false;
 };
 
 }  // namespace t3k::ui

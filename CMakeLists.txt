@@ -27,9 +27,15 @@ elseif(NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET OR CMAKE_OSX_DEPLOYMENT_TARGET ST
 endif()
 
 # Single source of truth for the plugin version (also read by
-# plugin/CMakeLists.txt, the packaging scripts and CI).
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" T3K_VERSION)
-string(STRIP "${T3K_VERSION}" T3K_VERSION)
+# plugin/CMakeLists.txt, the packaging scripts and CI). The file holds the
+# full version, which may carry a pre-release stage: 0.0.14-beta,
+# 0.0.14-beta.2, 0.0.14. T3K_VERSION_FULL is that string, shown in the UI and
+# used in installer file names. T3K_VERSION is its numeric part, for
+# everything that accepts numbers only (CMake, the plugin formats, the
+# installers' version fields, App Store Connect).
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" T3K_VERSION_FULL)
+string(STRIP "${T3K_VERSION_FULL}" T3K_VERSION_FULL)
+string(REGEX REPLACE "-.*$" "" T3K_VERSION "${T3K_VERSION_FULL}")
 # Reconfigure automatically when the VERSION file changes.
 # Use an absolute path so it doesn't collide with plugin/CMakeLists.txt's
 # ../VERSION entry if both ever end up in the same ninja graph.
@@ -151,21 +157,87 @@ if(EXISTS "${LIB_DIR}/juce/CMakeLists.txt" AND NOT EXISTS "${CMAKE_SOURCE_DIR}/.
 else()
 CPMAddPackage(
     NAME JUCE
-    GIT_TAG 9.0.6
-    VERSION 9.0.6
+    GIT_TAG 9.0.7
+    VERSION 9.0.7
     GITHUB_REPOSITORY juce-framework/JUCE
     SOURCE_DIR ${LIB_DIR}/juce
 )
 endif()
 
 # JUCE source patches (idempotent, configure time; JUCE lives in the
-# gitignored libs/). Each one is anchored on a T3K_* marker so a re-run is a
-# no-op, and fails loudly when the JUCE layout moves under it.
+# gitignored libs/). Reconfiguring skips applied patches, and incompatible
+# JUCE source changes fail loudly.
 
 # JUCE 9.0.5 includes the failed realtime-start handle fix upstream
 # (1ffaca0c60). The former T3K_RT_START_STALE_HANDLE patch is obsolete:
 # Thread::createNativeThread now assigns threadId/threadHandle only after
 # makeThreadHandle succeeds and the realtime startup promise returns true.
+# Ardour can supply an NSS curl with no usable default trust roots (#279).
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Git REQUIRED)
+    set(_juce_nss_patch "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/juce-linux-nss-ca-fallback.patch")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_juce_nss_patch}")
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" apply --ignore-space-change --reverse --check "${_juce_nss_patch}"
+        WORKING_DIRECTORY "${LIB_DIR}/juce"
+        RESULT_VARIABLE _juce_nss_already_applied
+        ERROR_QUIET
+    )
+    if (NOT _juce_nss_already_applied STREQUAL "0")
+        execute_process(
+            COMMAND "${GIT_EXECUTABLE}" apply --ignore-space-change "${_juce_nss_patch}"
+            WORKING_DIRECTORY "${LIB_DIR}/juce"
+            COMMAND_ERROR_IS_FATAL ANY
+        )
+    endif()
+endif()
+
+# iOS: the explicit-rate shortcut skips the normal scan's final rate
+# negotiation/readback. Pimpl starts at 44.1 kHz, so a 48 kHz USB route can
+# leave updateAvailableBufferSizes using a stale rate. Keep that final step
+# while bypassing the slow scan (one negotiation instead of many).
+set(_juce_ios_audio "${LIB_DIR}/juce/modules/juce_audio_devices/native/juce_Audio_ios.cpp")
+if (EXISTS "${_juce_ios_audio}")
+    file(READ "${_juce_ios_audio}" _juce_ios_audio_src)
+    if (NOT _juce_ios_audio_src MATCHES "T3K_IOS_EXPLICIT_RATE_SYNC")
+        set(_juce_ios_rate_old
+[=[            availableSampleRates = Array<double> (iOSExplicitSampleRates);
+            return;]=])
+        set(_juce_ios_rate_new
+[=[            availableSampleRates = Array<double> (iOSExplicitSampleRates);
+            // T3K_IOS_EXPLICIT_RATE_SYNC: buffer durations need the actual
+            // negotiated rate, just as in the normal rate-discovery path.
+            sampleRate = trySampleRate (sampleRate);
+            return;]=])
+        string(REPLACE "${_juce_ios_rate_old}" "${_juce_ios_rate_new}"
+            _juce_ios_audio_src "${_juce_ios_audio_src}")
+        if (NOT _juce_ios_audio_src MATCHES "T3K_IOS_EXPLICIT_RATE_SYNC")
+            message(FATAL_ERROR "T3K_IOS_EXPLICIT_RATE_SYNC: JUCE source layout changed; update the patch anchor.")
+        endif()
+        file(WRITE "${_juce_ios_audio}" "${_juce_ios_audio_src}")
+        message(STATUS "Patched JUCE iOS audio: synchronize explicit sample rate before buffer setup")
+    endif()
+endif()
+
+# Linux: a host-exported LD_LIBRARY_PATH (Ardour bundle) makes the browser from Process::openDocument load the host's libs and die (#276).
+set(_juce_files_linux "${LIB_DIR}/juce/modules/juce_core/native/juce_Files_linux.cpp")
+file(READ "${_juce_files_linux}" _juce_files_linux_src)
+if (NOT _juce_files_linux_src MATCHES "T3K_OPEN_WITHOUT_HOST_LIBS")
+    string(REPLACE "    const auto cpid = fork();" [=[    // T3K_OPEN_WITHOUT_HOST_LIBS
+    std::vector<char*> env;
+    for (auto** e = environ; *e != nullptr; ++e)
+        if (strncmp (*e, "LD_LIBRARY_PATH=", 16) != 0)
+            env.push_back (*e);
+    env.push_back (nullptr);
+
+    const auto cpid = fork();]=] _juce_files_linux_src "${_juce_files_linux_src}")
+    string(REPLACE "execv (argv[0], (char**) argv);" "execve (argv[0], (char**) argv, env.data());"
+        _juce_files_linux_src "${_juce_files_linux_src}")
+    if (NOT _juce_files_linux_src MATCHES "T3K_OPEN_WITHOUT_HOST_LIBS" OR NOT _juce_files_linux_src MATCHES "execve")
+        message(FATAL_ERROR "T3K_OPEN_WITHOUT_HOST_LIBS: JUCE source layout changed; update the patch anchor.")
+    endif()
+    file(WRITE "${_juce_files_linux}" "${_juce_files_linux_src}")
+endif()
 
 # StandaloneFilterWindow patches (idempotent; JUCE lives in gitignored libs/).
 #
@@ -818,6 +890,11 @@ void AccessibilityHandler::postAnnouncement (const String& announcementString, A
         file(WRITE "${_juce_a11y_win_cpp}" "${_juce_a11y_win_src}")
         message(STATUS "Patched JUCE Accessibility (Windows): announcements go to the screen reader via UIA, not in-process SAPI speech")
     endif()
+endif()
+
+option(T3K_PROFILE "Record audio callback stage timings to $T3K_PROFILE_OUT (plugin/include/StageProfiler.h)" OFF)
+if (T3K_PROFILE)
+    add_compile_definitions(T3K_PROFILE=1)
 endif()
 
 add_subdirectory(plugin) # Add plugin project

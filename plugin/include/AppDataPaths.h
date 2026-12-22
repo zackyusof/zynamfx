@@ -110,12 +110,30 @@ inline juce::File userDataBase() {
 // ~/Library/Application Support/<app> on macOS, %APPDATA%/<app> on Windows,
 // ~/.config/<app> on Linux — the historical location, still the default.
 inline juce::File primaryRoot() {
+#if JUCE_IOS
+  // The app and its AUv3 run in separate sandboxes; share one App Group
+  // container when the build configures one (plugin/CMakeLists.txt).
+#if defined(T3K_IOS_APP_GROUP)
+  const char* groupId = T3K_IOS_APP_GROUP;
+  if (groupId != nullptr && *groupId != '\0') {
+    const auto group = juce::File::getContainerForSecurityApplicationGroupIdentifier(groupId);
+    if (group != juce::File())
+      return group.getChildFile("Library").getChildFile(T3K_APP_DATA_DIR_NAME);
+  }
+#endif
+  return userDataBase().getChildFile(T3K_APP_DATA_DIR_NAME);
+#else
   juce::File base = userDataBase();
 #if JUCE_MAC
   base = base.getChildFile("Application Support");
 #endif
   return base.getChildFile(T3K_APP_DATA_DIR_NAME);
+#endif
 }
+
+// Upstream AppData.h exposed the iOS legacy-container adoption report. The
+// fork resolver keeps its own layout; no adoption is performed there.
+inline juce::String adoptionReport() { return {}; }
 
 // <userApplicationDataDirectory>/<app>-local: a sibling that does not depend
 // on the primary path (or anything mounted under /Volumes) being usable.

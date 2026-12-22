@@ -1,9 +1,8 @@
 // Gesture base for the gallery's tiles (the useTileMenu / useSortable /
-// file-drop wiring of GalleryBlock.tsx): a primary click opens the tile (the
-// tone loader / the block detail), a right-click or ctrl-click opens the
-// hosted AU/VST3 effect chooser directly — a held touch stands in for the
-// right-click on a touch screen. Travel past the drag distance hands the tile
-// to the lane's drag host, and an OS file drag arms the tile as a drop target.
+// file-drop wiring of GalleryBlock.tsx): a primary click opens, a
+// right-click (or a held touch) opens the tile's
+// action sheet, travel past the drag distance hands the tile to the lane's
+// drag host, and an OS file drag arms the tile as a drop target.
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -18,6 +17,8 @@
 #include "widgets/EffectMenu.h"
 
 namespace t3k::ui { class SlotPan; }
+#include "widgets/Accessible.h"
+#include "widgets/ContextMenu.h"
 
 namespace t3k::ui {
 
@@ -31,12 +32,12 @@ public:
   virtual void tileDragStart(GalleryTile& tile, const juce::MouseEvent& e) = 0;
   virtual void tileDragMove(const juce::MouseEvent& e) = 0;
   virtual void tileDragEnd(const juce::MouseEvent& e) = 0;
-  // Space/Enter picks up or drops; arrows move; Escape cancels. Returns
+  // Space picks up; Space/Enter drops; arrows move; Escape cancels. Returns
   // whether the key was consumed.
   virtual bool tileKey(GalleryTile& tile, const juce::KeyPress& key) = 0;
 };
 
-class GalleryTile : public juce::Component, public juce::FileDragAndDropTarget {
+class GalleryTile : public juce::Component, public juce::FileDragAndDropTarget, public a11y::ContextMenuTarget {
 public:
   GalleryTile(Services& services, std::string blockId, int size);
   ~GalleryTile() override;
@@ -51,8 +52,10 @@ public:
   void mouseDrag(const juce::MouseEvent& e) override;
   void mouseUp(const juce::MouseEvent& e) override;
   bool keyPressed(const juce::KeyPress& key) override;
-  // A button to screen readers: press opens, show-menu opens the hosted
-  // effect chooser. The subclass names it with setTitle().
+  // Shift+F10 on the focused tile: the action sheet (not mid-move).
+  void keyboardContextMenu() override;
+  // A button to screen readers: press opens, show-menu opens the action
+  // sheet. The subclass names it with setTitle(); ChainView describes it.
   std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
 
   // The slot's own placement, shown on every populated slot of the lane
@@ -75,15 +78,19 @@ protected:
   // Primary click (not a drag, not a swallowed post-menu click).
   virtual void open() = 0;
   // The secondary click (right-click, ctrl-click, a touch hold, a screen
-  // reader's "show menu"): the hosted AU/VST3 chooser, opened directly over
-  // this tile and loading into this slot (blockId()).
+  // reader's "show menu"): the slot menu — Browse Plug-ins… leads, the native
+  // file pickers follow (zygig's order rule: browse actions first, the picker
+  // that closes the menu last).
   virtual void openSecondaryMenu(juce::Point<int> at);
   // An OS file drag is hovering (upload glyph + green dashed border).
   virtual void dropArmedChanged(bool /*armed*/) {}
   virtual void travellingChanged(bool /*travelling*/) {}
 
   bool dropArmed() const { return dropArmed_; }
-  bool effectMenuOpen() const { return effectMenu_ != nullptr && effectMenu_->isOpen(); }
+  // A chooser is up for this slot: the root-owned plug-in pane, or the tile's
+  // fallback popover (testbeds without a root).
+  bool chooserOpen() const;
+  void closeChooser();
   Services& services() { return services_; }
   void closeEffectMenu();
   // The tile's own local-file affordances: the OS picker, loading into this
@@ -102,8 +109,16 @@ private:
   // How long a set click suppression stays valid.
   static constexpr int kSuppressClickMs = 700;
 
-  // The vendor -> effect two-column chooser (the same one the add tile had).
+  // Slot-menu rows (result codes; 0 is JUCE's dismissed).
+  static constexpr int kMenuBrowsePlugins = 1;
+  static constexpr int kMenuLoadFile = 2;
+  static constexpr int kMenuLoadFolder = 3;
+
+  // The vendor -> effect two-column fallback popover (testbeds without a
+  // root; production uses the root-owned pane).
   void openHostedEffectMenu();
+  // The root-owned pane: survives the chain refresh that loads the pick.
+  void openPluginChooser();
   void setDropArmed(bool armed);
   TileDragHost* host();
 

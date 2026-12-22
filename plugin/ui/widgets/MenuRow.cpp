@@ -20,6 +20,22 @@ void MenuRow::setLabelColour(juce::Colour colour) {
   repaint();
 }
 
+void MenuRow::focusGained(juce::Component::FocusChangeType cause) {
+  juce::Button::focusGained(cause);
+  if (onFocus) onFocus();
+}
+
+void MenuRow::setSelected(bool selected) {
+  if (selected_ == selected) return;
+  selected_ = selected;
+  repaint();
+}
+
+void MenuRow::setGlyph(const char* svg) {
+  glyph_ = svg;
+  repaint();
+}
+
 void MenuRow::setDisabledLook(bool disabled) {
   disabledLook_ = disabled;
   repaint();
@@ -32,10 +48,17 @@ int MenuRow::preferredWidth() const {
 
 void MenuRow::paintButton(juce::Graphics& g, bool highlighted, bool) {
   auto box = getLocalBounds();
-  if (highlighted && isEnabled() && !disabledLook_)
+  if (selected_)
+    paint::fill(g, box.toFloat(), 8.0f, theme::kHighlight);
+  else if (highlighted && isEnabled() && !disabledLook_)
     paint::fill(g, box.toFloat(), 8.0f, juce::Colours::white.withAlpha(0.08f));
 
   const float alpha = disabledLook_ ? theme::kDisabledOpacity : 1.0f;
+  if (glyph_ != nullptr) {
+    const int size = metrics_.icon + 4;
+    Icons::draw(g, glyph_, box.withSizeKeepingCentre(size, size).toFloat(), labelColour_.withMultipliedAlpha(alpha));
+    return;
+  }
   auto content = box.reduced(metrics_.padX, 0);
   if (icon_) {
     const auto iconBox =

@@ -23,6 +23,7 @@ template <typename Fn>
 juce::String AudioDeviceStore::run(Fn&& fn) {
   const juce::var res = fn();
   juce::String error;
+  warning_ = res.isObject() ? res.getProperty("warning", juce::var()).toString() : juce::String();
   if (!res.isObject() || !res.hasProperty("ok"))
     error = "Audio settings are unavailable.";
   else if (const auto r = AudioDeviceResult::parse(res); !r.ok)
@@ -81,8 +82,9 @@ juce::String AudioDeviceStore::openBluetoothMidiPairing() {
 
 // Input levels
 namespace {
-// dB the displayed level falls per tick when the signal drops.
-constexpr float kFalloffDb = 4;
+// dB the displayed level falls per tick when the signal drops: 120 dB/s at
+// the 60 Hz UiClock (it was 4 dB at 30 Hz, the same rate). Scales with the clock.
+constexpr float kFalloffDb = 2;
 }  // namespace
 
 AudioInputLevels::AudioInputLevels(Backend& backend, UiClock& clock, std::function<void()> onChange)

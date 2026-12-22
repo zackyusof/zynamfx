@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "GalleryGeometry.h"
+#include "widgets/Accessible.h"
 
 namespace t3k::ui {
 
@@ -17,7 +18,7 @@ GalleryTile::GalleryTile(Services& services, std::string blockId, int size)
   // A quick touch swipe clears this to hand the gesture over (mouseDrag).
   setViewportIgnoreDragFlag(true);
   // Sortable tiles are focusable (keyboard sorting) but draw no focus ring,
-  // as the web didn't.
+  // like the web's.
   setWantsKeyboardFocus(true);
   setMouseClickGrabsKeyboardFocus(false);
 }
@@ -49,24 +50,72 @@ void GalleryTile::filesDropped(const juce::StringArray& files, int, int) {
 }
 
 void GalleryTile::loadLocalFile() {
-  services_.localFiles.pick(blockId_, LocalFiles::Kind::file);
+  services_.localFiles.pick(blockId_, LocalFiles::Kind::file, *this);
 }
+
 
 void GalleryTile::loadLocalFolder() {
-  services_.localFiles.pick(blockId_, LocalFiles::Kind::folder);
+  services_.localFiles.pick(blockId_, LocalFiles::Kind::folder, *this);
 }
 
-// The hosted AU/VST3 chooser: right-click / ctrl-click / touch hold, on any
-// slot tile (the "+" tile and a filled tone tile alike).
+// The slot menu: right-click / ctrl-click / touch hold, on any slot tile (the
+// "+" tile and a filled tone tile alike). Browse actions lead, the native
+// pickers — which close the menu — follow (zygig's order rule, 2026-11-29).
+// ASCII only: this is the one stock JUCE popup in the app, and its default
+// font renders typographic punctuation with a fallback face.
 void GalleryTile::openSecondaryMenu(juce::Point<int> at) {
-  // The chooser is a two-column panel, so it centres itself over the tile
-  // rather than opening at the pointer; the press point is the anchor only
-  // for tiles that override this.
   juce::ignoreUnused(at);
   // The release that follows (a right-click's, or the lifted finger of a touch
   // hold) must not read as a click on the tile.
   suppressClickUntilMs_ = juce::Time::currentTimeMillis() + kSuppressClickMs;
+  juce::PopupMenu menu;
+  menu.addItem(kMenuBrowsePlugins, "Browse Plug-ins...");
+  menu.addSeparator();
+  menu.addItem(kMenuLoadFile, "Load audio file...");
+  menu.addItem(kMenuLoadFolder, "Load IR or model folder...");
+  // The menu runs asynchronously: a chain resync can replace this tile while
+  // it is up, so the callback re-checks the tile through a safe pointer.
+  juce::Component::SafePointer<GalleryTile> safeThis(this);
+  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+                     [safeThis](int result) {
+                       if (safeThis == nullptr || result == 0) return;
+                       switch (result) {
+                         case kMenuBrowsePlugins:
+                           safeThis->openPluginChooser();
+                           break;
+                         case kMenuLoadFile:
+                           safeThis->loadLocalFile();
+                           break;
+                         case kMenuLoadFolder:
+                           safeThis->loadLocalFolder();
+                           break;
+                         default:
+                           break;
+                       }
+                     });
+}
+
+// The chooser pane lives in the root: it browses the installed bundles (a
+// directory listing — no scan, no instantiation) for this slot and outlives
+// the chain refresh that loads the pick (zygig parity).
+void GalleryTile::openPluginChooser() {
+  if (services_.pluginPane != nullptr) {
+    services_.pluginPane->openPluginPane(blockId_);
+    return;
+  }
+  // No root host (a bare testbed): the tile-owned popover still works.
   openHostedEffectMenu();
+}
+
+bool GalleryTile::chooserOpen() const {
+  if (services_.pluginPane != nullptr && services_.pluginPane->pluginPaneOpenFor(blockId_))
+    return true;
+  return effectMenu_ != nullptr && effectMenu_->isOpen();
+}
+
+void GalleryTile::closeChooser() {
+  if (services_.pluginPane != nullptr) services_.pluginPane->closePluginPaneFor(blockId_);
+  closeEffectMenu();
 }
 
 void GalleryTile::openHostedEffectMenu() {
@@ -177,7 +226,7 @@ void GalleryTile::mouseDown(const juce::MouseEvent& e) {
   // first and this one leaves it alone.
   if (e.source.isTouch()) {
     hold_.start(kLongPressMs, [this, at = e.getPosition()] {
-      if (!effectMenuOpen()) openSecondaryMenu(at);
+      if (!chooserOpen()) openSecondaryMenu(at);
     });
   }
 }
@@ -194,9 +243,9 @@ void GalleryTile::mouseDrag(const juce::MouseEvent& e) {
     hold_.cancel();
   if (!e.mods.isLeftButtonDown() && !e.source.isTouch()) return;
   if (e.getDistanceFromDragStart() < gallery::kDragDistance) return;
-  // A quick, mostly sideways touch swipe pans the chain view, as the web
-  // view's scroll did; a slower drag still sorts, and the hold still opens
-  // the chooser. Clearing the flag hands over: the viewport's drag listener
+  // A quick, mostly sideways touch swipe pans the chain view, like a web
+  // view's scroll; a slower drag still sorts, and the hold still opens
+  // the sheet. Clearing the flag hands over: the viewport's drag listener
   // checks it on every move, this one included, and pans from the press with
   // its own inertia. Any touch source: iOS, and a finger on a Windows or
   // Linux tablet, which JUCE reports the same way. A mouse never gets here.
@@ -208,7 +257,7 @@ void GalleryTile::mouseDrag(const juce::MouseEvent& e) {
   }
   // Past the activation distance the press is a drag; a chooser the hold
   // already opened yields to it.
-  closeEffectMenu();
+  closeChooser();
   hold_.cancel();
   dragging_ = true;
   if (auto* h = host()) h->tileDragStart(*this, e);
@@ -233,8 +282,8 @@ void GalleryTile::mouseUp(const juce::MouseEvent& e) {
     return;
   }
   if (e.mods.isCtrlDown() || e.mods.isCommandDown()) return;
-  if (effectMenuOpen()) {
-    closeEffectMenu();
+  if (chooserOpen()) {
+    closeChooser();
     return;
   }
   open();
@@ -294,17 +343,30 @@ bool GalleryTile::keyPressed(const juce::KeyPress& key) {
       }
     }
   }
+  // Enter opens the same editor/browser as a screen-reader press. Space
+  // retains keyboard sorting; Enter can still drop a travelling tile.
+  if (!travelling_ && key == juce::KeyPress::returnKey) {
+    open();
+    return true;
+  }
   if (auto* h = host()) return h->tileKey(*this, key);
   return false;
 }
 
+void GalleryTile::keyboardContextMenu() {
+  if (!travelling_) openSecondaryMenu(getLocalBounds().getCentre());
+}
+
 std::unique_ptr<juce::AccessibilityHandler> GalleryTile::createAccessibilityHandler() {
-  return std::make_unique<juce::AccessibilityHandler>(
-      *this, juce::AccessibilityRole::button,
-      juce::AccessibilityActions()
-          .addAction(juce::AccessibilityActionType::press, [this] { open(); })
-          .addAction(juce::AccessibilityActionType::showMenu,
-                     [this] { openSecondaryMenu(getLocalBounds().getCentre()); }));
+  // The hint (title, then mouse gestures) stays in the hint bar; a screen
+  // reader has the title as the name, and the lane, position, state and
+  // keys in the description (ChainView::applyLanes).
+  a11y::Spec spec;
+  spec.role = juce::AccessibilityRole::button;
+  spec.actions.addAction(juce::AccessibilityActionType::press, [this] { open(); })
+      .addAction(juce::AccessibilityActionType::showMenu, [this] { keyboardContextMenu(); });
+  spec.help = a11y::fixed({});
+  return a11y::handler(*this, std::move(spec));
 }
 
 }  // namespace t3k::ui

@@ -1,13 +1,8 @@
 // The insert slot as a dashed add tile (GalleryBlock.tsx AddTile), sortable
 // so the insert point can be repositioned within its lane like any block.
-// Routing lines continue the lane's connector line through to the plus
-// circle. Also the drop zone for local .nam / IR .wav files.
-//
-// Click mapping: left-click the tile (or its plus circle) opens the tone
-// loader for this slot — the NAM profile catalog; right-click / ctrl-click
-// opens the hosted AU/VST3 effect chooser. The three chips in the top strip
-// load a local .nam / IR file, a folder of them, or paste the copied block —
-// one click each.
+// Routing lines continue the lane's rail through to the plus circle, on the
+// sides the lane's rail reaches this slot from (GalleryLane::railAt). Also
+// the drop zone for local .nam / IR .wav files.
 #pragma once
 
 #include "GalleryTile.h"
@@ -21,10 +16,8 @@ namespace t3k::ui {
 
 class AddTile : public GalleryTile {
 public:
-  // Which tile edges get a routing line into the plus circle (signal-flow
-  // continuation of the lane's connector lines).
+  // Which tile edges get a routing line into the plus circle.
   enum class Routing { none, left, right, both };
-  static Routing routingFor(int index, int count);
 
   AddTile(Services& services, std::string blockId, int size);
 
