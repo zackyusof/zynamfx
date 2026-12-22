@@ -47,11 +47,12 @@ class BlockCard : public juce::Component,
                   private UiPrefs::Listener,
                   private ToneIdentity::Listener {
 public:
-  // chainLayout.tsx: 16px-radius card, 45px chrome header, 275px padded
-  // body (the last 2px hide under the border, so 273 show).
+  // chainLayout.tsx: 16px-radius card, 45px chrome header, padded body (the
+  // last 2px hide under the border). The body trims from the ported 275 so the
+  // whole card fits the content column at the default window.
   static constexpr int kWidth = 800;
   static constexpr int kHeaderHeight = 45;
-  static constexpr int kBodyHeight = 275;
+  static constexpr int kBodyHeight = 267;
   static constexpr int kBodyPadding = 16;
   static constexpr int kHeight = kHeaderHeight + kBodyHeight;
   static constexpr int kRadius = 6;

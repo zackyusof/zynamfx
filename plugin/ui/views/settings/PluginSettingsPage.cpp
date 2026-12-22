@@ -529,7 +529,7 @@ void PluginSettingsPage::importPresets() {
   if (presetTransferBusy_) return;
   setPresetTransferBusy(true);
   juce::Component::SafePointer<PluginSettingsPage> self(this);
-  presetChooser_ = std::make_unique<juce::FileChooser>("Import Presets", juce::File{}, "*.zip;*.t3kpreset", true, false,
+  presetChooser_ = std::make_unique<juce::FileChooser>("Import Presets", juce::File{}, "*.zip;*.t3kpreset;*.zynamfx", true, false,
                                                        chooserParent());
   presetChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles |
                                   juce::FileBrowserComponent::canSelectMultipleItems,

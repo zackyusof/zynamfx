@@ -17,13 +17,21 @@ public:
   static constexpr int kGap = 16;
   static constexpr float kPx = 16;
   static constexpr int kHeight = 22;  // 16px mono, line-height 1.4
+  // Compact variant (the block detail's ← BLOCK): smaller glyph, gap and type
+  // so the link costs less of the column the card needs.
+  static constexpr int kIconCompact = 14;
+  static constexpr int kGapCompact = 10;
+  static constexpr float kPxCompact = 13;
+  static constexpr int kHeightCompact = 18;  // 13px mono, line-height ~1.4
 
-  BackLink(const juce::String& label, help::Key help);
+  BackLink(const juce::String& label, help::Key help, bool compact = false);
 
   void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
 
 private:
   juce::String label_;
+  int icon_ = kIcon, gap_ = kGap, height_ = kHeight;
+  float px_ = kPx;
 };
 
 }  // namespace t3k::ui

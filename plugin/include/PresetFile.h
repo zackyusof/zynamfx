@@ -24,6 +24,9 @@
 namespace t3k::presetfile {
 
 constexpr const char* kExtension = ".zynamfx";
+// Upstream TONE3000's preset name. Writes always use kExtension, but the old
+// name carries the identical framing, so folders and backups still read it.
+constexpr const char* kLegacyExtension = ".t3kpreset";
 constexpr const char* kTag = "T3KPreset";
 constexpr const char* kHeaderTag = "T3KPresetHeader";
 

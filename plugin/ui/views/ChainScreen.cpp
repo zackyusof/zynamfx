@@ -44,7 +44,6 @@ void ChainScreen::openDetail(const std::string& blockId) {
     if (onSelectTone) onSelectTone(services_.chain.state().sideOf(id).value_or(ChainSide::left), id);
   };
   addAndMakeVisible(*detail_);
-  gallery_.setVisible(true);
   resized();
 }
 
@@ -61,7 +60,6 @@ void ChainScreen::closeDetail() {
   const bool focusInside = detail_->hasKeyboardFocus(true);
   const auto blockId = detail_->blockId();
   detail_.reset();
-  gallery_.setVisible(true);
   resized();
   if (focusInside) gallery_.focusTile(blockId);
 }
@@ -72,11 +70,18 @@ void ChainScreen::returnToGallery() {
 }
 
 void ChainScreen::resized() {
- repaint();
- const bool stereo=services_.chain.state().stereoEnabled;
- const int signalHeight=stereo ? 296 : 184;
- gallery_.setBounds(getLocalBounds().withHeight(signalHeight));
- if(detail_) detail_->setBounds(getLocalBounds().withTrimmedTop(signalHeight));
+  repaint();
+  if (detail_) {
+    // Takeover: the block editor owns the whole chain area. The chain strip
+    // (gallery) is hidden behind it, as in the tone3000 detail branch, so the
+    // block page doesn't sit on top of the main view and intercept its input.
+    detail_->setBounds(getLocalBounds());
+    gallery_.setVisible(false);
+  } else {
+    const int signalHeight = services_.chain.state().stereoEnabled ? 296 : 184;
+    gallery_.setBounds(getLocalBounds().withHeight(signalHeight));
+    gallery_.setVisible(true);
+  }
 }
 void ChainScreen::paint(juce::Graphics& g) {
  const int top=services_.chain.state().stereoEnabled ? 296 : 184;

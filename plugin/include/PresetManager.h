@@ -75,6 +75,8 @@ public:
   };
 
   static constexpr const char* kFileExtension = t3k::presetfile::kExtension;
+  // Upstream-era name: same T3KH/T3KB framing, still scanned and imported.
+  static constexpr const char* kLegacyFileExtension = t3k::presetfile::kLegacyExtension;
   static constexpr const char* kPresetTag = t3k::presetfile::kTag;
 
   PresetManager();

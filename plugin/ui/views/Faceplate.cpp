@@ -15,8 +15,10 @@ namespace t3k::ui {
 
 namespace {
 
-// Faceplate.tsx: padding 16 30 (input/output align with the UV meters).
-constexpr int kPadX = 30, kPadY = 16;
+// Faceplate.tsx: padding 30 across (input/output align with the UV meters);
+// the vertical pad trims with kPlateHeight so the plate keeps its 1px slack
+// around the tallest control (primary knob: 48+8+17+2 = 75).
+constexpr int kPadX = 30, kPadY = 12;
 constexpr int kGroupGap = 10;  // knob ↔ companion within a group
 constexpr int kToneGap = 24;   // between the three tone knobs
 // Gate ↔ Pitch inside the effects cluster: the tone stack's knob spacing,

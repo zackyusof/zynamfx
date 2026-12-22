@@ -27,7 +27,8 @@ inline constexpr int kHeight = 578;
 inline constexpr int kBannerHeight = 44;   // AppBanner.tsx
 inline constexpr int kHintHeight = 36;     // HintBar.tsx
 inline constexpr int kHeaderHeight = 64;   // PluginHeader.tsx
-inline constexpr int kPlateHeight = 108;   // Faceplate.tsx
+inline constexpr int kPlateHeight = 100;   // Faceplate.tsx (trimmed so the block
+// detail card fits the column at the default window; see Tasks note)
 // The main screen's column between header and faceplate at kHeight (the
 // chain gallery's and block detail's room before any stretch).
 inline constexpr int kColumnHeight = kHeight - kHeaderHeight - kPlateHeight;

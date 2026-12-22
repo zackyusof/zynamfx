@@ -24,8 +24,8 @@ namespace t3k::ui {
 class BlockDetail : public juce::Component, private ChainStore::Listener, private juce::ComponentListener {
 public:
   std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override { return a11y::groupHandler(*this); }
-  static constexpr int kPadY = 24;
-  static constexpr int kBackGap = 16;
+  static constexpr int kPadY = 16;
+  static constexpr int kBackGap = 12;
 
   BlockDetail(Services& services, const std::string& blockId);
   const std::string& blockId() const { return blockId_; }

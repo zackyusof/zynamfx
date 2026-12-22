@@ -36,7 +36,9 @@ juce::Result readBackupIndex(juce::ZipFile& zip, juce::StringArray& presets) {
     // No paths or symlinks are ever extracted. Only our flat file format.
     if (entry->isSymbolicLink || name.isEmpty() || name.containsAnyOf("/\\:") ||
         name == "." || name == ".." || !names.insert(name).second ||
-        (name != kManifest && !name.endsWith(PresetManager::kFileExtension)) || entry->uncompressedSize <= 0 ||
+        (name != kManifest && !name.endsWith(PresetManager::kFileExtension) &&
+         !name.endsWith(PresetManager::kLegacyFileExtension)) ||
+        entry->uncompressedSize <= 0 ||
         entry->uncompressedSize > (name == kManifest ? 1024 * 1024 : kMaxPresetBytes) ||
         (total += entry->uncompressedSize) > kMaxBackupBytes)
       return fail("The backup contains invalid or oversized files.");
@@ -72,8 +74,11 @@ juce::Result PresetManager::exportBackup(const juce::File& archive) const {
   const auto count = std::count_if(all.begin(), all.end(), [](const Entry& e) { return !e.info.factory; });
   if (count == 0) return fail("No presets to export. Save one first.");
   if (count > kMaxPresets) return fail("Too many presets for one backup.");
-  // A damaged file must not silently disappear from a backup.
-  if (userDir.findChildFiles(juce::File::findFiles, false, "*" + juce::String(t3k::presetfile::kExtension)).size() != count)
+  // A damaged file must not silently disappear from a backup. Both names are
+  // user presets (the legacy .t3kpreset ones list too), so both count.
+  const auto written = userDir.findChildFiles(juce::File::findFiles, false, "*" + juce::String(t3k::presetfile::kExtension));
+  const auto legacy = userDir.findChildFiles(juce::File::findFiles, false, "*" + juce::String(t3k::presetfile::kLegacyExtension));
+  if (written.size() + legacy.size() != count)
     return fail("A user preset could not be read. The backup was not created.");
 
   ScratchDirectory scratch(juce::File::getSpecialLocation(juce::File::tempDirectory));

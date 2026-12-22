@@ -127,7 +127,10 @@ std::vector<PresetManager::Entry> PresetManager::scanDir(const juce::File& dir, 
   // Stem order, so which of two files claiming one id keeps it (below) does
   // not depend on the OS's directory iteration order: "Original" beats
   // "Original copy".
+  // Both names: the fork writes .zynamfx, upstream-era .t3kpreset files keep
+  // the same magic and must stay loadable from a user's folder.
   auto files = dir.findChildFiles(juce::File::findFiles, false, "*" + juce::String(kFileExtension));
+  files.addArray(dir.findChildFiles(juce::File::findFiles, false, "*" + juce::String(kLegacyFileExtension)));
   std::sort(files.begin(), files.end(), [](const juce::File& a, const juce::File& b) {
     return a.getFileNameWithoutExtension().compareIgnoreCase(b.getFileNameWithoutExtension()) < 0;
   });
