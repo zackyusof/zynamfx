@@ -58,8 +58,21 @@ jobs:
           result="$(python3 script/sync-tone3000-release.py --tag "$UPSTREAM_TAG")"
           echo "$result"
           changed="$(python3 -c 'import json,sys; print(str(json.load(sys.stdin)["changed"]).lower())' <<< "$result")"
+          manual="$(python3 -c 'import json,sys; print(str(json.load(sys.stdin).get("manual_sync_required", False)).lower())' <<< "$result")"
           version="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])' <<< "$result")"
           commit="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"])' <<< "$result")"
+          if [ "$manual" = true ]; then
+            reason="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("reason", ""))' <<< "$result")"
+            echo "::warning title=Upstream ${UPSTREAM_TAG} needs manual sync::${reason}"
+            {
+              echo "### Upstream ${UPSTREAM_TAG} needs a manual sync"
+              echo
+              echo "${reason}"
+              echo
+              echo "Automatic sync is skipped; this run stays green and builds no release."
+              echo "Resolve the upstream merge in the source repository, publish the public tree, then run the workflow again."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [ "$changed" = true ]; then
             git push origin HEAD:main
           fi
