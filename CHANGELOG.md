@@ -2,6 +2,10 @@
 
 All notable changes to zynamfx are recorded here. Dates are ISO (yyyy-mm-dd).
 
+## [2.3.3] - 2026-12-26
+
+- Fixed: the "Browse Plug-ins..." chooser can now be opened in-window. Some macOS builds (first reported on macOS 27.3.1) opened the floating chooser panel but never drew its plugin list even though the plugin scan worked; the new "Open the plugin chooser in-window" toggle in Settings routes the chooser through the main window instead. Default is off, so existing behavior is unchanged.
+
 ## [2.3.2] - 2026-12-22
 
 - Updated to the latest upstream TONE3000 plugin engine, bringing shared head and tail routing lanes with branch and merge points, a new merge mixer, window-fit sizing, improved accessibility and screen-reader support, audio search by clip, preset backup and import, and folder artwork for local files.

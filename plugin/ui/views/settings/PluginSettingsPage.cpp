@@ -169,6 +169,9 @@ PluginSettingsPage::PluginSettingsPage(Services& services)
       showPitch_("Show Pitch Shift",
                  "Transpose your instrument up or down without retuning or use a MIDI expression pedal for "
                  "whammy-style effects."),
+      chooserInWindow_("Open the plugin chooser in-window",
+                       "Draws the Browse Plug-ins panel inside the main window instead of a separate floating "
+                       "window. Use if the floating panel opens but stays blank."),
       namSize_("NAM A2 Size",
                "Default size for new NAM blocks. Existing blocks keep their own, so presets load as saved."),
       lite_("A2-Lite", "Sounds great and uses less CPU"),
@@ -254,8 +257,10 @@ PluginSettingsPage::PluginSettingsPage(Services& services)
   // Gate / pitch: view settings the faceplate reads from the same keys.
   showGate_.onChange = [this](bool on) { services_.prefs.setBool(UiPrefs::kShowGateControl, on); };
   showPitch_.onChange = [this](bool on) { services_.prefs.setBool(UiPrefs::kShowPitchControl, on); };
+  chooserInWindow_.onChange = [this](bool on) { services_.prefs.setBool(UiPrefs::kPluginChooserInWindow, on); };
   add(display_, showGate_);
   add(display_, showPitch_);
+  add(display_, chooserInWindow_);
 
   // NAM A2 Size.
   namSize_.setInlineLabel();
@@ -403,7 +408,8 @@ PluginSettingsPage::~PluginSettingsPage() {
 
 void PluginSettingsPage::prefChanged(const juce::String& key) {
   if (key == UiPrefs::kShowHints || key == UiPrefs::kShowGateControl || key == UiPrefs::kShowPitchControl ||
-      key == UiPrefs::kShowBlockSizeControl || key == UiPrefs::kShowBlockNormalizeControl)
+      key == UiPrefs::kShowBlockSizeControl || key == UiPrefs::kShowBlockNormalizeControl ||
+      key == UiPrefs::kPluginChooserInWindow)
     syncPrefs();
   if (key == fork::kCustomPublishableKey) syncApiKey();
 }
@@ -419,6 +425,7 @@ void PluginSettingsPage::syncPrefs() {
   infoBar_.setValue(services_.hints.enabled());
   showGate_.setValue(services_.prefs.getBool(UiPrefs::kShowGateControl, true));
   showPitch_.setValue(services_.prefs.getBool(UiPrefs::kShowPitchControl, false));
+  chooserInWindow_.setValue(services_.prefs.getBool(UiPrefs::kPluginChooserInWindow, false));
   const bool size = services_.prefs.getBool(UiPrefs::kShowBlockSizeControl, false);
   blockSize_.setValue(size);
   blockSize_.setExpanded(size);

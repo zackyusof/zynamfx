@@ -64,6 +64,11 @@ int PluginPane::preferredWidth() const { return browser_.preferredWidth(); }
 
 bool PluginPane::showFloating(juce::Component& anchor) {
 #if JUCE_MAC
+  // User override for the issue-#10 regression: the floating panel's JUCE
+  // content never draws on some macOS builds (the glass material host draws,
+  // the view attached to it does not). In-window is the old, always-working
+  // drawing path, so the setting routes around the native panel entirely.
+  if (services_.prefs.getBool(UiPrefs::kPluginChooserInWindow, false)) return false;
   if (floating_ == nullptr) floating_ = FloatingPluginPanel::show(*this, anchor, preferredWidth());
   repaint();
   return isFloating();
