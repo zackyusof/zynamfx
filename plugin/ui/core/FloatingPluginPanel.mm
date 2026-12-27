@@ -5,22 +5,9 @@
 #include <vector>
 
 #import <AppKit/AppKit.h>
-#if __has_include(<AppKit/NSGlassEffectView.h>)
-#import <AppKit/NSGlassEffectView.h>
-#endif
-
-@interface ZygigPluginPanel : NSPanel
-@end
-
-@implementation ZygigPluginPanel
-- (BOOL)canBecomeKeyWindow { return YES; }
-- (BOOL)canBecomeMainWindow { return NO; }
-@end
-
 namespace t3k::ui {
 namespace {
 
-constexpr CGFloat kCornerRadius = 18;
 constexpr CGFloat kWindowGap = 12;
 constexpr CGFloat kScreenInset = 8;
 constexpr CGFloat kMinHeight = 290;
@@ -56,36 +43,6 @@ NSRect panelBounds(NSWindow* parent, int preferredWidth, int preferredHeight,
   return NSMakeRect(x, y, width, height);
 }
 
-NSView* installMaterial(NSPanel* panel, NSSize size) {
-  const NSRect bounds = NSMakeRect(0, 0, size.width, size.height);
-  auto* host = [[NSView alloc] initWithFrame:bounds];
-  host.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-
-#if __has_include(<AppKit/NSGlassEffectView.h>)
-  if (@available(macOS 26.0, *)) {
-    auto* glass = [[NSGlassEffectView alloc] initWithFrame:bounds];
-    glass.cornerRadius = kCornerRadius;
-    glass.style = NSGlassEffectViewStyleRegular;
-    glass.contentView = host;
-    panel.contentView = glass;
-    [glass release];
-    return [host autorelease];
-  }
-#endif
-
-  auto* material = [[NSVisualEffectView alloc] initWithFrame:bounds];
-  material.material = NSVisualEffectMaterialHUDWindow;
-  material.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-  material.state = NSVisualEffectStateActive;
-  material.wantsLayer = YES;
-  material.layer.cornerRadius = kCornerRadius;
-  material.layer.masksToBounds = YES;
-  [material addSubview:host];
-  panel.contentView = material;
-  [material release];
-  return [host autorelease];
-}
-
 }  // namespace
 
 struct FloatingPluginPanel::Native {
@@ -97,11 +54,9 @@ struct FloatingPluginPanel::Native {
     if (panel == nil) return;
     auto* parent = panel.parentWindow;
     const bool restoreFocus = panel.keyWindow && NSApp.active;
-    content.removeFromDesktop();
     [parent removeChildWindow:panel];
-    [panel orderOut:nil];
-    [panel close];
-    [panel release];
+    // JUCE owns the window and releases it with the peer.
+    content.removeFromDesktop();
     if (restoreFocus) [parent makeKeyWindow];
   }
 
@@ -117,7 +72,7 @@ struct FloatingPluginPanel::Native {
   int preferredWidth;
   int preferredHeight;
   Placement placement;
-  ZygigPluginPanel* panel = nil;
+  NSWindow* panel = nil;
   std::vector<id> observers;
 };
 
@@ -133,24 +88,26 @@ std::unique_ptr<FloatingPluginPanel> FloatingPluginPanel::show(juce::Component& 
 
   auto native = std::make_unique<Native>(content, preferredWidth, preferredHeight, placement);
   const auto frame = panelBounds(parent, preferredWidth, preferredHeight, placement);
-  auto* panel = [[ZygigPluginPanel alloc] initWithContentRect:frame
-                                                  styleMask:NSWindowStyleMaskBorderless
-                                                    backing:NSBackingStoreBuffered
-                                                      defer:NO];
-  if (panel == nil) return {};
+  // Let JUCE create and own the native window and its rendering view. Embedding
+  // a peer inside an AppKit material view can leave the entire pane undrawn.
+  if (content.getPeer() != nullptr || content.getParentComponent() != nullptr) return {};
+  content.setBounds(0, 0, juce::roundToInt(frame.size.width), juce::roundToInt(frame.size.height));
+  content.addToDesktop(juce::ComponentPeer::windowIsTemporary |
+                       juce::ComponentPeer::windowHasDropShadow |
+                       juce::ComponentPeer::windowRequiresSynchronousCoreGraphicsRendering);
+  auto* peer = content.getPeer();
+  auto* peerView = peer != nullptr ? static_cast<NSView*>(peer->getNativeHandle()) : nil;
+  auto* panel = peerView.window;
+  if (panel == nil || panel == parent) {
+    content.removeFromDesktop();
+    return {};
+  }
   native->panel = panel;
-  panel.releasedWhenClosed = NO;
   panel.title = @"Plug-ins";
-  panel.opaque = NO;
-  panel.backgroundColor = NSColor.clearColor;
   panel.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-  panel.hasShadow = YES;
   panel.hidesOnDeactivate = YES;
   panel.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary;
-
-  auto* host = installMaterial(panel, frame.size);
-  content.setBounds(0, 0, juce::roundToInt(frame.size.width), juce::roundToInt(frame.size.height));
-  content.addToDesktop(juce::ComponentPeer::windowRequiresSynchronousCoreGraphicsRendering, host);
+  [panel setFrame:frame display:NO];
   content.setVisible(true);
   [parent addChildWindow:panel ordered:NSWindowAbove];
 

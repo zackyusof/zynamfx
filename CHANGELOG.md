@@ -2,6 +2,12 @@
 
 All notable changes to zynamfx are recorded here. Dates are ISO (yyyy-mm-dd).
 
+## [2.3.4] - 2026-12-27
+
+- Fixed the blank floating plug-in chooser panel on macOS 26/27 properly: JUCE now owns the floating chooser window (attached to the editor) instead of embedding its view inside an AppKit material host, so the panel draws and takes keyboard focus reliably.
+- The pane paints its own panel background, including when it is a separate native window.
+- Added a native smoke test for the floating panel (drawing, focus, reopen) on the development tree.
+
 ## [2.3.3] - 2026-12-26
 
 - Fixed: the "Browse Plug-ins..." chooser can now be opened in-window. Some macOS builds (first reported on macOS 27.3.1) opened the floating chooser panel but never drew its plugin list even though the plugin scan worked; the new "Open the plugin chooser in-window" toggle in Settings routes the chooser through the main window instead. Default is off, so existing behavior is unchanged.

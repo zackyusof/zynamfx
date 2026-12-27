@@ -6,7 +6,7 @@
 
 namespace t3k::ui {
 
-// Presents a JUCE plug-in browser in a native glass window owned by the
+// Presents a JUCE plug-in browser in a JUCE-owned window attached to the
 // editor's window. The JUCE component must outlive this presentation.
 class FloatingPluginPanel {
 public:

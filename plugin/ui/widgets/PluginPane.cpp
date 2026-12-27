@@ -11,7 +11,7 @@ namespace t3k::ui {
 
 PluginPane::PluginPane(Services& services, std::string blockId)
     : services_(services), blockId_(std::move(blockId)) {
-  setOpaque(false);
+  setOpaque(true);
   setFocusContainerType(FocusContainerType::keyboardFocusContainer);
 
   // The bundle list is a directory scan: fast, and no plug-in is instantiated.
@@ -108,8 +108,9 @@ bool PluginPane::keyPressed(const juce::KeyPress& key) {
 void PluginPane::paint(juce::Graphics& g) {
   const auto box = getLocalBounds().toFloat();
   const bool floating = isFloating();
+  // Paint the entire peer, including when it is a separate native window.
+  g.fillAll(theme::kPanelBg);
   if (!floating) {
-    paint::fill(g, box, 0.0f, theme::kPanelBg);
     g.setColour(theme::kBorder);
     g.fillRect(box.withWidth(1.0f).withRightX(box.getRight()));
   }
