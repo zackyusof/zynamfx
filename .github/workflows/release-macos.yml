@@ -43,7 +43,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="$(curl --fail --silent --show-error https://api.github.com/repos/tone-3000/tone3000-plugin/releases/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')"
+          tag="$(curl --fail --silent --show-error \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/tone-3000/tone3000-plugin/releases/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')"
           case "$tag" in
             v[0-9]*.[0-9]*.[0-9]*) ;;
             *) echo "Unexpected upstream release tag: $tag" >&2; exit 1 ;;
